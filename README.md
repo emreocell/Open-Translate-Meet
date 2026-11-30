@@ -175,5 +175,5 @@ Licensed under the [Apache License 2.0](LICENSE), which permits personal and com
 
 <div align="center">
 <br>
-<sub>Made by <a href="https://github.com/emreocell">Emre Öcel</a></sub>
+<sub>Made by <a href="https://github.com/emreocell">Emre Öcel</a> · <a href="https://emreocel.com">emreocel.com</a></sub>
 </div>
