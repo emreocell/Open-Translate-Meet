@@ -1,0 +1,256 @@
+<!doctype html>
+<!-- Drawn by readme.mjs. Each section becomes one picture in docs/images. -->
+<html lang="en">
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="../node_modules/@fontsource-variable/manrope/wght.css" />
+  <style>
+    :root {
+      --night: #0b0e14;
+      /* The sky theme of the app, standing still */
+      --sky:
+        radial-gradient(60% 90% at 92% 4%, #9ccbff, transparent),
+        radial-gradient(50% 80% at 55% 30%, #2b66e0, transparent),
+        radial-gradient(60% 90% at 12% 100%, #0d2689, transparent),
+        linear-gradient(#1b4aca, #265cce);
+      color-scheme: light dark;
+      font-family: 'Manrope Variable', sans-serif;
+      line-height: 1.4;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+    }
+    body {
+      inline-size: 1280px;
+    }
+    h1,
+    h2 {
+      letter-spacing: -0.04em;
+      line-height: 1;
+    }
+
+    /* Banner */
+    #banner,
+    #social {
+      position: relative;
+      overflow: hidden;
+      background: var(--sky);
+      color: #fff;
+    }
+    #banner {
+      block-size: 760px;
+      border-radius: 28px;
+      padding: 56px 64px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 620;
+      font-size: 21px;
+    }
+    .brand img {
+      inline-size: 38px;
+      border-radius: 10px;
+      box-shadow: 0 0 0 1.5px #ffffff59;
+    }
+    #banner h1 {
+      margin-block-start: 30px;
+      font-size: 82px;
+      font-weight: 700;
+    }
+    .desk {
+      position: absolute;
+      inset-inline-start: 64px;
+      inset-block-start: 318px;
+      inline-size: 1000px;
+      border-radius: 18px;
+      box-shadow: 0 24px 60px #06123a73;
+    }
+    .phone {
+      position: absolute;
+      inset-inline-end: 64px;
+      inset-block-start: 236px;
+      inline-size: 262px;
+      border: 9px solid var(--night);
+      border-radius: 42px;
+      box-shadow: 0 24px 60px #06123a8c;
+    }
+    #social {
+      block-size: 640px;
+      padding: 64px;
+    }
+    #social h1 {
+      margin-block-start: 40px;
+      font-size: 78px;
+      font-weight: 700;
+      max-inline-size: 9ch;
+    }
+    #social p {
+      margin-block-start: 28px;
+      font-size: 27px;
+      font-weight: 500;
+      max-inline-size: 23ch;
+    }
+    #social .desk {
+      inset: 88px auto auto 690px;
+      inline-size: 900px;
+    }
+
+    #banner::before,
+    #social::before,
+    .server::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: url('../src/assets/grain.svg');
+      mix-blend-mode: soft-light;
+      opacity: 0.45;
+    }
+    #banner > *,
+    #social > *,
+    .server > * {
+      position: relative;
+    }
+    #banner > .desk,
+    #banner > .phone,
+    #social > .desk {
+      position: absolute;
+    }
+
+    /* How a sentence travels */
+    #flow {
+      --ink: light-dark(#171b24, #f2f5fa);
+      --soft: light-dark(#596070, #aab2c2);
+      --card: light-dark(#ffffff, #161a22);
+      --line: light-dark(#c9cfdb, #3a4252);
+      --beam: light-dark(#2b5fe0, #8dbdff);
+      position: relative;
+      block-size: 484px;
+      padding: 8px;
+      color: var(--ink);
+    }
+    #flow svg {
+      position: absolute;
+      inset: 0;
+      fill: none;
+      stroke-width: 2.5;
+    }
+    .solid {
+      stroke: var(--beam);
+    }
+    .dash {
+      stroke: var(--line);
+      stroke-dasharray: 3 7;
+      stroke-linecap: round;
+    }
+    .card {
+      position: absolute;
+      border: 1.5px solid var(--line);
+      border-radius: 18px;
+      background: var(--card);
+      padding: 18px 22px;
+    }
+    .card small,
+    .label {
+      display: block;
+      font-size: 17px;
+      color: var(--soft);
+    }
+    .card strong {
+      display: block;
+      font-size: 21px;
+      font-weight: 600;
+      line-height: 1.3;
+      margin-block-start: 4px;
+    }
+    .label {
+      position: absolute;
+    }
+    .server {
+      border-color: transparent;
+      background: var(--sky);
+      color: #fff;
+      padding: 26px;
+    }
+    .server h2 {
+      font-size: 40px;
+      font-weight: 700;
+    }
+    .server ol {
+      list-style: none;
+      padding: 0;
+      margin-block-start: 18px;
+      display: grid;
+      gap: 11px;
+      font-size: 18px;
+      font-weight: 500;
+      line-height: 1.3;
+    }
+    .server li {
+      padding-block-start: 11px;
+      border-block-start: 1.5px solid #ffffff4d;
+    }
+  </style>
+
+  <section id="banner">
+    <div class="brand"><img src="../public/favicon.svg" alt="" />Open Translate Meet</div>
+    <h1>Speak your language.<br />Hear theirs in yours.</h1>
+    <img class="desk" src="../../docs/images/meeting.webp" alt="" />
+    <img class="phone" src="../../docs/images/phone-meeting.webp" alt="" />
+  </section>
+
+  <section id="social">
+    <div class="brand"><img src="../public/favicon.svg" alt="" />Open Translate Meet</div>
+    <h1>Meetings without a language barrier</h1>
+    <p>Self-hosted video calls with a live interpreter. One small Rust binary.</p>
+    <img class="desk" src="../../docs/images/meeting.webp" alt="" />
+  </section>
+
+  <section id="flow">
+    <svg viewBox="0 0 1280 520" width="1280" height="520">
+      <path class="solid" d="M338 158H470" />
+      <path class="solid" d="M810 158C880 158 870 66 940 66" />
+      <path class="solid" d="M810 158C880 158 870 200 940 200" />
+      <path class="solid" d="M810 158C880 158 870 334 940 334" />
+      <path class="dash" d="M640 360V404" />
+      <path class="dash" d="M338 392C410 392 400 290 470 290" />
+    </svg>
+    <div class="card" style="left: 8px; top: 98px; width: 330px">
+      <small>Kenji speaks Japanese</small>
+      <strong lang="ja">月曜日は大丈夫です。</strong>
+    </div>
+    <div class="card" style="left: 8px; top: 344px; width: 330px">
+      <small>Bots and AI agents</small>
+      <strong>Join over MCP or WebSocket</strong>
+    </div>
+    <div class="card server" style="left: 470px; top: 8px; width: 340px; height: 352px">
+      <h2>otm</h2>
+      <ol>
+        <li>Forwards video and voice, without re-encoding</li>
+        <li>Sends speech to the interpreter, and leaves out silence</li>
+        <li>One interpreter per language, however many people listen</li>
+        <li>Serves the web app</li>
+      </ol>
+    </div>
+    <div
+      class="card"
+      style="left: 470px; top: 404px; width: 340px; text-align: center; padding-block: 16px"
+    >
+      <strong style="margin: 0">Gemini, OpenAI or your own</strong>
+    </div>
+    <div class="card" style="left: 940px; top: 14px; width: 330px">
+      <small>Maya hears English</small>
+      <strong>Monday works for me.</strong>
+    </div>
+    <div class="card" style="left: 940px; top: 148px; width: 330px">
+      <small>Lucía hears Spanish</small>
+      <strong lang="es">El lunes me viene bien.</strong>
+    </div>
+    <div class="card" style="left: 940px; top: 282px; width: 330px">
+      <small>Deniz hears Turkish</small>
+      <strong lang="tr">Pazartesi bana uyar.</strong>
+    </div>
+  </section>
+</html>

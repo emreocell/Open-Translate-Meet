@@ -1,9 +1,15 @@
-# Security reporting
+# Security
 
-Report a suspected vulnerability privately before publishing exploit details, credentials or user data. If GitHub private vulnerability reporting is enabled, use the repository's **Security → Report a vulnerability** channel. Otherwise contact the maintainer through their GitHub profile to establish a private channel; do not put sensitive details in a public issue.
+Please report problems in private, through [a security advisory](https://github.com/emreocell/Open-Translate-Meet/security/advisories/new). Do not open an issue. Fixes go into the newest release.
 
-Include the affected commit/version, deployment conditions, a minimal reproduction using accounts and data you control, expected versus actual behavior, and likely impact. Redact tokens, private links, emails and recordings. Do not test against someone else's live meeting or provider account.
+## What to know when you run a server
 
-Security maintenance currently targets the latest development/release branch. There is no promised response-time SLA or independently audited security certification. Supported versions will be listed when releases are tagged. Dependencies are pinned and checked by automated audit tooling, which is one input to review rather than proof of safety.
-
-Operators should read `docs/SECURITY_MODEL.md`, configure provider quotas and TLS, keep private state outside the web root, and validate deployment access controls. A default-off optional feature must not be represented as active protection.
+- **Media is encrypted on the way, not end to end.** Browsers and server use DTLS-SRTP. The server decrypts speech, because it has to pass it to the interpreter. Whoever runs the server could listen.
+- **Speech goes to your provider.** With Gemini or OpenAI, what people say is sent to them while somebody listens to a translation or has captions on. Tell your guests. With the bridge you can keep it on your own machines.
+- **AI guests see no video.** They can ask for one picture of a camera or a shared screen. The person decides in their own browser, everybody is told, and the server does not keep the picture. It then goes to the company behind that AI.
+- **A room link is an invitation.** Codes are random, and guessing is slowed down. Add a password or the lobby when that is not enough.
+- **A host link is a key.** It sits behind the `#`, so browsers do not send it to servers or into logs. Do not share it.
+- **Set `OTM_CREATE_KEY` on a public server.** Otherwise strangers can hold meetings on your bill.
+- **A tunnel makes your computer a public server.** `otm --tunnel` is open to everyone who learns the address, until you stop it. Audio and video go straight to your router, so guests see your public address.
+- **`otm --tailscale` is open to your Tailscale network.** Everyone in it, or everyone your access rules allow, can start meetings.
+- **`OTM_API_KEY` opens every room.** Give agents a key made inside the meeting instead.

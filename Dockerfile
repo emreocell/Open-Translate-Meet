@@ -1,21 +1,27 @@
-FROM composer:2 AS composer
-FROM php:8.4-apache
+# syntax=docker/dockerfile:1
+FROM node:26-slim AS web
+WORKDIR /web
+RUN npm install --global pnpm@12.23.0
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web .
+RUN pnpm build
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      libcurl4-openssl-dev libonig-dev libpng-dev libjpeg62-turbo-dev libwebp-dev \
-      ffmpeg unzip ca-certificates \
-    && docker-php-ext-configure gd --with-jpeg --with-webp \
-    && docker-php-ext-install -j"$(nproc)" curl mbstring gd \
-    && a2enmod headers rewrite \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=composer /usr/bin/composer /usr/local/bin/composer
-WORKDIR /var/www/html
-COPY composer.json composer.lock ./
-RUN composer install --no-dev --no-scripts --no-plugins --prefer-dist --no-interaction --optimize-autoloader
-COPY . .
-COPY deploy/apache.conf /etc/apache2/conf-available/meeting.conf
-COPY deploy/php.ini /usr/local/etc/php/conf.d/meeting.ini
-RUN a2enconf meeting && mkdir -p /var/lib/meet && chown www-data:www-data /var/lib/meet && chmod 700 /var/lib/meet
-ENV MEET_PRIVATE_DIR=/var/lib/meet
-EXPOSE 80
-CMD ["apache2-foreground"]
+FROM rust:1.100-slim-trixie AS server
+RUN apt-get update && apt-get install -y --no-install-recommends cmake make gcc g++ libc6-dev
+WORKDIR /app
+COPY Cargo.toml Cargo.lock ./
+COPY src src
+COPY --from=web /web/dist web/dist
+RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/app/target \
+    cargo build --release --locked && cp target/release/otm /otm && mkdir /data
+
+# No shell, no package manager, not root.
+FROM gcr.io/distroless/cc-debian13:nonroot
+COPY --from=server /otm /otm
+COPY --from=server --chown=nonroot:nonroot /data /data
+ENV OTM_DATA_DIR=/data
+VOLUME /data
+EXPOSE 8080 443 3478/udp 3478/tcp
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s CMD ["/otm", "health"]
+ENTRYPOINT ["/otm"]

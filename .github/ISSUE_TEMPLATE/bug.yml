@@ -1,0 +1,24 @@
+name: Something does not work
+description: Tell us what happened
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: How can we see it ourselves?
+      placeholder: |
+        1. Start `otm --tunnel`
+        2. ...
+  - type: input
+    attributes:
+      label: Version, operating system and browser
+      placeholder: 1.0.0, Ubuntu 24.04, Firefox 151
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: Server log
+      description: Run with `OTM_LOG=otm=debug`. Remove keys and names before you paste.
+      render: text

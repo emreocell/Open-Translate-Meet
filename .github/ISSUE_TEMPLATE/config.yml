@@ -1,0 +1,4 @@
+contact_links:
+  - name: Security problem
+    url: https://github.com/emreocell/Open-Translate-Meet/security/advisories/new
+    about: Please report it in private.

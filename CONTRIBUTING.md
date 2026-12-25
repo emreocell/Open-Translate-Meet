@@ -1,15 +1,52 @@
 # Contributing
 
-Use a focused branch and pull request. Explain the user-visible problem, resulting behavior, tests and any migration implications. Preserve the plain PHP/browser architecture unless a change has a clear operational benefit. Do not add a framework merely to rearrange working code.
+Bug reports, translations and pull requests are welcome. For a larger change, open an issue first, so nobody works in vain.
 
-## Local workflow
+## Setup
 
-Use an isolated private directory and fake/provider-test credentials. Install Composer dependencies and `npm ci --ignore-scripts`; Node is for development only. Run the checks in `docs/TESTING.md`. Keep secrets, customer meeting data, uploads and recordings out of fixtures and pull requests.
+You need a current stable Rust, Node 26, pnpm 12, and CMake with a C compiler for the Opus codec.
 
-Security and concurrency behavior needs regression coverage at the actual authorization/lifecycle boundary. UI-only checks do not demonstrate server enforcement. External service stubs should test the protocol contract without pretending to verify the real service. Avoid tests that only restate implementation details.
+```sh
+cd web && pnpm install && pnpm build && cd ..
+cargo run
+```
 
-Keep UI strings in the relevant catalogs and preserve key parity across all 12 languages. Validate Arabic RTL, keyboard focus, accessible labels and small-screen layouts. Render untrusted text with `textContent` or escaped server output. A user cannot be a trusted role/speaker merely because their message says so.
+Open <http://localhost:8080> in two tabs. Meetings need no key. To work on the interpreter without one, start the stand-in that the tests use, `node web/tests/provider.mjs`, and then:
 
-For dependency changes, update the lockfile, vendored asset manifest and license notices together. `npm run vendor:sync` copies exact pinned upstream assets. Review the generated diff; do not hand-edit minified third-party files. Keep optional integrations optional and document provider costs honestly.
+```sh
+cargo run -- --speech bridge --speech-url ws://127.0.0.1:8191 --text-url http://127.0.0.1:8192
+```
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion is licensed under the Apache License 2.0 (see `LICENSE`), without additional terms. Existing third-party notices must be preserved. Do not contribute code or assets you are not authorized to license. Report security issues using `SECURITY.md` instead of a public exploit report.
+It repeats every voice and says one line in English and Turkish. After a change in `web/`, run `pnpm build` and reload. A debug server reads the files from disk.
+
+## Where things are
+
+| | |
+| --- | --- |
+| `src/net.rs` | The media port, and the way through home routers |
+| `src/tunnel.rs`, `src/tailnet.rs` | Sharing through Cloudflare and Tailscale |
+| `src/room/` | One task per meeting: who is in it, and which picture and voice goes to whom |
+| `src/translate/` | Interpreting sessions, and one small file per provider |
+| `src/pool.rs` | Which API key gets the next piece of work |
+| `src/bot.rs`, `src/mcp.rs` | The doors for bots and AI assistants |
+| `src/text.rs` | Chat translation, notes, and speech for agents |
+| `web/src/lib/` | Connection, devices and state, without any markup |
+| `web/src/ui/` | Svelte components |
+| `web/src/locales/` | Text of the app |
+
+**A new provider** implements the `Dialect` trait in `src/translate/mod.rs`. `bridge.rs` is the shortest example.
+
+**A new language for the app** is a copy of `web/src/locales/en.ts` and one line in `web/src/lib/i18n.svelte.ts`. TypeScript reports every missing text.
+
+**A new theme** is five colors in `web/src/lib/themes.ts`, two in `web/src/app.css`, a name in each language, and one line in `src/config.rs`. The tests check that white text stays readable on it.
+
+## Before you push
+
+```sh
+cargo fmt && cargo clippy --all-targets -- -D warnings && cargo test
+cd web && pnpm exec prettier --write . && pnpm check && pnpm test && pnpm exec playwright test
+```
+
+`pnpm exec playwright install chromium firefox` downloads the browsers once. Tests start the real server and hold real calls.
+
+When the interface changes, renew the pictures with `pnpm gallery && pnpm readme`. The people in them are not real, see `web/scripts/people`.

@@ -1,8 +1,9 @@
-## Summary
+## What changes, and why
 
-## Testing
+## How you checked it
 
-- [ ] Tests added/updated and passing (see docs/TESTING.md)
-- [ ] Translations updated across all 12 locales (if UI text changed)
-- [ ] Docs/CHANGELOG updated
-- [ ] No secrets or personal data included
+- [ ] `cargo fmt`, `cargo clippy` and `cargo test`
+- [ ] In `web/`: `pnpm check`, `pnpm test` and `pnpm exec playwright test`
+- [ ] New text is in every file of `web/src/locales/`
+- [ ] Documentation and `CHANGELOG.md` say what is new
+- [ ] No keys, names or meeting links in code, logs or pictures

@@ -1,15 +1,14 @@
-# Local secrets - never committed
-.env
-.env.*
-!.env.example
-
-# Installed dependencies and local runtime state
-/vendor/
-/node_modules/
-/meet-private/
-/private/
-/coverage/
-/test-results/
-/playwright-report/
-*.log
+/target
+/web/node_modules
+/web/dist
+/web/test-results
+/web/playwright-report
+/data
+*.env
+!otm.env.example
+.aqg/
+/graft
 .DS_Store
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/

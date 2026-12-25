@@ -1,181 +1,200 @@
-<div align="center">
+<p align="center">
+  <a href="#hızlı-başlangıç"><img src="docs/images/banner.webp" alt="Open Translate Meet. Kendi dilinde konuş, onları kendi dilinde duy." width="100%"></a>
+</p>
 
-<img src="docs/images/banner.svg" alt="Open Translate Meet" width="100%">
+<p align="center">
+  <a href="README.md">English</a> · <b>Türkçe</b>
+</p>
 
-<br>
+<p align="center">
+  <a href="https://github.com/emreocell/Open-Translate-Meet/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/emreocell/Open-Translate-Meet/ci.yml?branch=main&label=testler&style=flat-square&labelColor=0b0e14&color=2b5fe0" alt="Testler"></a>
+  <a href="https://github.com/emreocell/Open-Translate-Meet/releases/latest"><img src="https://img.shields.io/github/v/release/emreocell/Open-Translate-Meet?label=s%C3%BCr%C3%BCm&style=flat-square&labelColor=0b0e14&color=2b5fe0" alt="Son sürüm"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/lisans-Apache--2.0-2b5fe0?style=flat-square&labelColor=0b0e14" alt="Lisans: Apache 2.0"></a>
+  <a href="https://github.com/emreocell/Open-Translate-Meet/pkgs/container/open-translate-meet"><img src="https://img.shields.io/badge/Docker-ghcr.io-2b5fe0?style=flat-square&labelColor=0b0e14&logo=docker&logoColor=white" alt="Docker"></a>
+  <a href="docs/BOTS.md"><img src="https://img.shields.io/badge/MCP-dahili-2b5fe0?style=flat-square&labelColor=0b0e14&logo=modelcontextprotocol&logoColor=white" alt="MCP dahili"></a>
+</p>
 
-[English](README.md) · **Türkçe**
+<p align="center">
+  <a href="#hızlı-başlangıç">Hızlı başlangıç</a> ·
+  <a href="#özellikler">Özellikler</a> ·
+  <a href="#nasıl-çalışıyor">Nasıl çalışıyor</a> ·
+  <a href="#yapay-zekânı-getir">Yapay zekânı getir</a> ·
+  <a href="#başka-model-kullan">Modeller</a> ·
+  <a href="#belgeler">Belgeler</a>
+</p>
 
-<br>
+**Open Translate Meet**, canlı tercümanı olan bir görüntülü toplantı uygulaması. Herkes dilini seçer, her zamanki gibi konuşur, diğerlerini kendi dilinde duyar ve okur.
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-EEF3F7?style=flat-square&labelColor=0B0C0E)](LICENSE)
-[![Quality](https://img.shields.io/github/actions/workflow/status/emreocell/Open-Translate-Meet/quality.yml?branch=main&style=flat-square&label=quality&labelColor=0B0C0E&color=2B3036)](https://github.com/emreocell/Open-Translate-Meet/actions/workflows/quality.yml)
-[![PHP](https://img.shields.io/badge/PHP-8.2%2B-EEF3F7?style=flat-square&labelColor=0B0C0E)](composer.json)
-[![LiveKit](https://img.shields.io/badge/medya-LiveKit-EEF3F7?style=flat-square&labelColor=0B0C0E)](https://livekit.io)
-[![Languages](https://img.shields.io/badge/arayüz-12%20dil-EEF3F7?style=flat-square&labelColor=0B0C0E)](assets/i18n)
-
-[Hızlı başlangıç](#hızlı-başlangıç) · [Özellikler](#özellikler) · [Mimari](#mimari) · [Entegrasyonlar](#entegrasyonlar) · [Dokümantasyon](#dokümantasyon) · [Katkı](#katkı)
-
-</div>
-
-<br>
-
-**Open Translate Meet**, isteğe bağlı gerçek zamanlı konuşma çevirisi sunan, kendi sunucunuzda çalıştırabileceğiniz bir görüntülü toplantı uygulamasıdır. Düz PHP, tarayıcı JavaScript'i ve [LiveKit](https://livekit.io) ile geliştirilmiştir ve bağımsız bir yönetici arayüzü içerir. Özel bir yönetim paneli, uygulamaya ait WebSocket sunucusu veya uygulama veritabanı gerekmez.
-
-Marka, kimlik bilgileri, toplantı politikaları ve veri saklama süreleri sizin kontrolünüzdedir. **Yapay zekâ özellikleri ve kalıcı transkriptler varsayılan olarak kapalıdır.**
-
-<br>
-
-## Özellikler
-
-<img src="docs/images/features.svg" alt="Öne çıkan özellikler" width="100%">
-
-- **Toplantılar:** görüntü, mikrofon, ekran paylaşımı, cihaz seçimi, sohbet ve boyut sınırlı görsel/video ekleri.
-- **Erişim kontrolü:** ayrı katılımcı davetleri ve özel sunucu (host) yetkileri, sunucu tarafında moderasyon, bekleme odası onayı, oda süresi ve kalıcı kapatma.
-- **Konuşma çevirisi (isteğe bağlı):** Gemini Live çevirisi, toplantı sırasında konuşma/dinleme dili değiştirme, yeniden bağlanma durumu ve orijinal ses yedeği.
-- **Sohbet çevirisi (isteğe bağlı):** Gemini veya OpenAI uyumlu herhangi bir metin uç noktası. Orijinal mesaj her zaman görünür kalır.
-- **Transkript ve özetler (isteğe bağlı):** konuşmacı başına açık onay, yapay zekâ özeti için ayrı onay, JSON/metin dışa aktarma ve kanıt bağlantılı taslak özetler.
-- **Randevu (isteğe bağlı):** yerel müsaitlik veya Google Takvim ile talep, onay, iptal ve yeniden planlama; yapılandırılabilir SMTP bildirimleri.
-- **Yönetim:** oda ve randevu yönetimi, sağlayıcı durumu ve kullanım sayaçları. Tarayıcının bildirdiği ses süresi ve operatör oranlı tahminler, sağlayıcı faturalandırmasından açıkça ayrılır.
-
-<br>
-
-## Mimari
-
-<img src="docs/images/architecture.svg" alt="Mimari genel bakış" width="100%">
-
-Medyayı LiveKit taşır; katılım onayını ve saklanan durumu PHP uygulaması yönetir. Yapılandırılmış Gemini projesi, çeviri yapan her konuşmacının sesini alır. Metin ve özet sağlayıcıları yalnızca istenen özellik için gereken içeriği alır. Ayrıntılar için [veri akışı ve gizlilik rehberine](docs/PRIVACY.md) bakın.
-
-<br>
+Kendi bilgisayarında ya da sunucunda çalışır. Tek bir dosyadır, veritabanı ya da ayrı bir medya sunucusu istemez. Tek ihtiyacı, ücretsiz alabileceğin bir Gemini API anahtarıdır.
 
 ## Hızlı başlangıç
 
-**Gereksinimler**
+[Google AI Studio](https://aistudio.google.com/apikey) üzerinden ücretsiz bir anahtar al. Sonra birini seç:
 
-- `curl`, `fileinfo`, `gd`, `mbstring`, `openssl` ve `session` eklentileriyle PHP **8.2+**
-- Composer 2
-- Gerçek tarayıcı medyası için HTTPS
-- LiveKit Cloud veya kendi sunucunuzda LiveKit
-- FFmpeg ve FFprobe (yalnızca video ekleri için)
-
-**Kurulum**
+**İndir:** sistemine uygun arşivi [son sürümden](https://github.com/emreocell/Open-Translate-Meet/releases/latest) indir, aç ve çalıştır
 
 ```sh
-git clone https://github.com/emreocell/Open-Translate-Meet.git
-cd Open-Translate-Meet
-composer install --no-dev --no-scripts --no-plugins --prefer-dist
-
-export MEET_PRIVATE_DIR=/absolute/path/outside-the-web-root/meeting-private
-php bin/init-config.php
+./otm setup    # anahtarı sorar
+./otm          # http://localhost:8080 adresini aç
 ```
 
-Oluşturulan özel `.env` dosyasını düzenleyip `APP_URL`, `LIVEKIT_URL`, `LIVEKIT_API_KEY` ve `LIVEKIT_API_SECRET` değerlerini girin. `APP_SECRET` zaten üretilmiştir; bir sağlayıcı anahtarıyla değiştirmeyin. Aynı `MEET_PRIVATE_DIR` değerini PHP-FPM, Apache veya konteyner ortamında da tanımlayın.
+Windows'ta `./otm` yerine `.\otm` yaz.
 
-**Yerelde çalıştırma**
+**Ya da Docker kullan**
 
 ```sh
-php bin/set-admin.php
-php bin/check-config.php
-php -S localhost:8080 -t . deploy/dev-router.php
+docker run -p 8080:8080 -p 3478:3478/udp -p 3478:3478/tcp \
+  -e OTM_PUBLIC_IP=127.0.0.1 -e GEMINI_API_KEY=anahtarın \
+  ghcr.io/emreocell/open-translate-meet
 ```
 
-**http://localhost:8080/admin/** adresini açın, giriş yapın, bir oda oluşturun ve **katılımcı** bağlantısını paylaşın. Özel host bağlantısı toplantı kontrolü verir, bu yüzden kimseyle paylaşmayın.
+Firefox `127.0.0.1` adresine ses ve görüntü göndermez. Firefox kullanacaksan ya da başka cihazlar da katılacaksa oraya bilgisayarının kendi adresini yaz, örneğin `192.168.1.20`.
 
-> [!NOTE]
-> PHP geliştirme sunucusu yalnızca yerel duman testleri içindir. Gerçek kullanıcılar için hazır Apache veya Nginx yapılandırmasını ya da [barındırma rehberindeki](docs/SELF_HOSTING.md) Docker kurulumunu kullanın. LiveKit'in imzalı webhook adresini `APP_URL/api/livekit-webhook.php` olarak ayarlayın. Kendi sunucunuzdaki LiveKit için ayrıca `room.auto_create: false` olmalıdır.
+Toplantılar anahtarsız da çalışır, yalnızca tercüman olmaz. Virgülle ayırarak birkaç ücretsiz anahtar verirsen `otm` işi paylaştırır, birinin kotası dolunca diğerine geçer. Ayrıntılar: [Providers](docs/PROVIDERS.md#several-keys).
 
+<details>
+<summary><b>macOS ya da Windows dosya için uyarı veriyor</b></summary>
 <br>
 
-## Entegrasyonlar
+Programlar imzalı değil. macOS'ta `xattr -d com.apple.quarantine otm` ile bir kez izin ver. Windows'ta *Ek bilgi* ve *Yine de çalıştır* seçeneklerini kullan. Her sürümde sağlama toplamları vardır. `gh attestation verify <arşiv> --repo emreocell/Open-Translate-Meet` komutu da dosyayı GitHub'ın bu koddan derlediğini kanıtlar.
 
-Yalnızca ihtiyacınız olanları etkinleştirin.
+</details>
 
-| Özellik | Yapılandırma | Dış gereksinim |
-| :--- | :--- | :--- |
-| Temel toplantılar | `LIVEKIT_URL`, anahtar, gizli anahtar | LiveKit Cloud hesabı veya kendi sunucunuz |
-| Konuşma çevirisi | `TRANSLATION_PROVIDER=gemini`, açık `GEMINI_MODEL`, API anahtarı | Live çeviri ve geçici kimlik bilgisi destekleyen bir model |
-| Sohbet çevirisi ve özetler | `TEXT_PROVIDER`, `TEXT_MODEL`, `TEXT_API_KEY` | Bir metin üretim API'si (OpenAI uyumlu uç noktalar desteklenir) |
-| Kalıcı transkript | `TRANSCRIPT_ENABLED=true`, host kaydı açar, konuşmacılar onay verir | Canlı altyazı |
-| Randevu | `BOOKING_ENABLED=true` | Varsayılan olarak yerel takvim; seçilirse Google OAuth |
-| Bildirimler | SMTP ayarları ve sahip e-postası | Bir SMTP hesabı |
-
-Hiçbir model sessizce seçilmez. Model kimlikleri, desteklenen diller, kota ve erişilebilirlik zamanla değişir; hesabınızın desteklediği bir modeli sağlayıcının güncel dokümantasyonuna göre seçin. Sağlayıcı kotası ve faturalandırması geçerlidir. Çeviri sağlayıcısı yapılandırılmamışsa normal toplantılar tamamen kullanılabilir kalır. Bu, çevrimdışı bir çeviri motoru değildir.
-
-<br>
-
-## Proje yapısı
-
-| Yol | Amaç |
-| :--- | :--- |
-| `api/` | Kimlik doğrulama, oda durumu, sağlayıcı bağdaştırıcıları, randevu, transkript, ekler |
-| `assets/js/` | Tarayıcıda toplantı, çeviri, sohbet, yönetim ve erişilebilirlik davranışı |
-| `assets/i18n/` | 12 dilde arayüz katalogları |
-| `admin/` | Bağımsız yönetici arayüzü |
-| `privacy/`, `randevu/` | Gizlilik bilgisi ve bağımsız randevu sayfası |
-| `bin/` | Yerel yapılandırma ve yönetici komutları |
-| `deploy/` | Apache, Nginx, PHP ve geliştirme sunucusu örnekleri |
-| `tests/` | Regresyon testleri ve yalıtılmış protokol entegrasyon testleri |
-| `LICENSES/` | Üçüncü taraf lisans metinleri ve bildirimleri |
-
-<br>
-
-## Doğrulama
+### Kendi bilgisayarından paylaş
 
 ```sh
-npm ci --ignore-scripts
-npm run vendor:verify
-npm test
-php tests/backend_security.php
-php tests/portability.php
-php tests/root_security_review.php
-php tests/bookings.php
-php tests/bookings.php google
-python3 tests/integration_backend.py
-composer audit
-npm audit --omit=dev
+./otm --tunnel
 ```
 
-Node 22+ yalnızca geliştirme aracıdır; yayınlanan uygulama, derleme adımı olmadan depodaki tarayıcı dosyalarını sunar. CI ayrıca PHP/JS sözdizimini, bağımlılık bildirimlerini, sırları, tarayıcı fixture'larını ve konteyner imajını denetler.
+Ücretsiz Cloudflare Tunnel üzerinden herkese açık bir `https://….trycloudflare.com` adresi verir. Sunucu, alan adı ya da hesap gerekmez. [cloudflared](docs/DEPLOYMENT.md#from-your-own-computer) kurulu olmalı. Ses ve görüntü doğrudan ev yönlendiricinden geçer.
 
-> [!IMPORTANT]
-> Yalıtılmış entegrasyon testleri sağlayıcı protokollerini taklit eder. Gerçek mikrofon, WebRTC, Gemini, Google veya SMTP davranışını **kanıtlamazlar**. Canlı kabul kontrolleri için [test rehberine](docs/TESTING.md) bakın.
+Yalnızca kendi cihazların ya da ekibin için mi? `./otm --tailscale`, sunucuya [Tailscale](docs/DEPLOYMENT.md#on-your-tailscale-network) ağında başka kimsenin açamayacağı bir `https://` adresi verir.
 
+<details>
+<summary><b>Sunucuda, kendi alan adınla</b></summary>
 <br>
 
-## Kapsam ve sınırlar
+Alan adını sunucuya yönlendir, 80, 443 ve 3478 (UDP ve TCP) portlarını aç, alan adını vererek başlat. Sertifika kendiliğinden gelir.
 
-- Varsayılan kapasite sekiz katılımcıdır. Artırmak bir dağıtım üst sınırını değiştirir; medya kapasitesini veya sağlayıcı kotasını göstermez.
-- Dosya deposu dosya sistemi kilitlerini kullanır ve tek bir uygulama sunucusunu hedefler; koordine edilmeyen kopyaları veya sonunda tutarlı ağ dosya sistemlerini hedeflemez.
-- Anonim cihaz yasakları, tarayıcı depolaması temizlenerek veya cihaz değiştirilerek aşılabilir. Kimlik önemliyse parola ve host onayı kullanın. [Güvenlik modeline](docs/SECURITY_MODEL.md) bakın.
-- Hedef tarayıcılar güncel masaüstü Chrome, Edge, Firefox ve Safari'dir. Cihaz seçimi, sistem sesi paylaşımı ve otomatik oynatma tarayıcılar arasında farklılık gösterir; mobil tarayıcılar arka planda medyayı askıya alabilir.
+```sh
+OTM_DOMAIN=meet.example.com GEMINI_API_KEY=anahtarın OTM_CREATE_KEY=bir-parola ./otm
+```
 
+Docker Compose, systemd ve ters vekil sunucu için: [Deployment](docs/DEPLOYMENT.md).
+
+</details>
+
+<details>
+<summary><b>Kendi sitenin içinde</b></summary>
 <br>
 
-## Dokümantasyon
+```html
+<script src="https://meet.example.com/embed.js" async></script>
+<translate-meeting room="abc-defg-hij" name="Ada" lang="tr"></translate-meeting>
+```
 
-Dokümanlar İngilizce yazılmıştır.
+Önce sunucuda `OTM_EMBED_ORIGINS` ile sitene izin ver. Ayrıntılar: [Embedding](docs/EMBEDDING.md).
 
-| Rehber | Açıklama |
-| :--- | :--- |
-| [Self-hosting](docs/SELF_HOSTING.md) | Docker ve üretim kurulumu |
-| [Configuration](docs/CONFIGURATION.md) | Tüm ayarlar ve varsayılanlar |
-| [Privacy](docs/PRIVACY.md) | Veri akışları ve saklama |
-| [Security model](docs/SECURITY_MODEL.md) | Tehdit modeli ve kalan sınırlar |
-| [Integration API](docs/INTEGRATION-API.md) | İmzalı sunucudan sunucuya yönetim API'si |
-| [Testing](docs/TESTING.md) | Otomatik testler ve canlı kabul kontrolleri |
-| [Release checklist](docs/RELEASE.md) | Sürüm hazırlığı |
+</details>
 
-<br>
+## Özellikler
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/language.webp" alt="Toplantıdaki dil menüsü"><br><b>Ne duyacağını seç.</b> Asıl ses arkada, istediğin kadar kısık kalır.</td>
+    <td width="50%"><img src="docs/images/transcript.webp" alt="Toplantının yanındaki döküm"><br><b>Okuyarak takip et.</b> Altyazı ve dökümde hem çeviri hem asıl sözler var.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/chat.webp" alt="Çevrilen sohbet"><br><b>Her dilde yazış.</b> Herkes mesajı kendi dilinde görür.</td>
+    <td><img src="docs/images/notes.webp" alt="Kararlar ve görevlerle toplantı notları"><br><b>Notlarla ayrıl.</b> Kararları ve görevleri içeren, kendi dilinde bir özet.</td>
+  </tr>
+</table>
+
+| | |
+| --- | --- |
+| **Toplantıda** | Ekran paylaşımı, sohbet, el kaldırma ve animasyonlu tepkiler. Izgara ya da konuşmacı görünümü, tam ekran, tek dokunuşla büyüyen görüntüler. |
+| **Sen çalışırken** | Mini pencere konuşanı ya da paylaşılan ekranı gösterir. Bas-konuş ve diğer kısayollar için `?` tuşuna bas. |
+| **Telefonda** | Ön ve arka kamera, ekrandaki toplantıya sokan QR kod, zayıf bağlantı için veri tasarrufu. |
+| **Ses** | Gürültü süzme, mikrofonun kapalıyken konuşursan uyarı, her kişi için ayrı ses düzeyi. |
+| **Gizlilik** | Bekleme odası, parola ve kilit. Sunucu sohbeti ve dökümü diske hiç yazmaz. |
+| **Sonrası için** | Toplantı sahibi kaydı kendi bilgisayarına alır, kayıt sürerken bunu herkes görür. |
+
+<img src="docs/images/host.webp" alt="Toplantı sahibi Lucía'yı herkeste öne almış ve sessize alma, kamera kapatma ve çıkarma menüsünü açmış" width="100%">
+
+**Düzen toplantı sahibinde.** Birini sessize alabilir, kamerasını ya da ekran paylaşımını kapatabilir, bir görüntüyü herkes için öne alabilir, konukların neleri kullanacağına karar verebilir, kişileri çıkarıp engelleyebilir ve yardımcı seçebilir. Kimse bir başkasının mikrofonunu ya da kamerasını açamaz, yalnızca açmasını isteyebilir.
+
+<img src="docs/images/themes.webp" alt="Başlangıç sayfası altı temada: mavi, mor, yeşil, turuncu, pembe ve gri" width="100%">
+
+**Altı tema, açık ve koyu.** Herkes kendi temasını seçer. Ziyaretçilerin ilk göreceği temayı `OTM_THEME` belirler.
+
+## Nasıl çalışıyor
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-dark.webp">
+  <img src="docs/images/flow-light.webp" alt="Kenji Japonca konuşuyor. otm sunucusu sesini ve görüntüsünü iletiyor, her dil için bir tercüman kullanıyor. Maya İngilizce, Lucía İspanyolca, Deniz Türkçe duyuyor. Botlar MCP ya da WebSocket ile katılıyor. Çeviriyi Gemini, OpenAI ya da kendi modelin yapıyor." width="100%">
+</picture>
+
+Çeviri sunucuda yapılır. Bu yüzden İspanyolca dinleyen on kişi bir kişi kadar tutar, sessizlik ücretsizdir ve API anahtarın hiçbir tarayıcıya gitmez.
+
+| | |
+| --- | --- |
+| İndirme boyutu | yaklaşık 21 MB, web uygulaması dahil |
+| Boştayken bellek | 11 MB |
+| Dört kameralı, dört dilli görüşmede bellek | 41 MB |
+| Veritabanı, Redis ya da medya sunucusu gerekir mi | hayır |
+
+<sub>1.0.0 sürümüyle, Linux x64 üzerinde kendi konteynerinde, tercümanın yerini tutan bir deneme programıyla ölçüldü.</sub>
+
+## Yapay zekânı getir
+
+<img src="docs/images/invite-ai.webp" alt="Toplantıya yapay zekâ davet etme penceresi" width="100%">
+
+Yapay zekâlar da birer katılımcıdır: adları, sesleri vardır, el kaldırabilirler. Toplantı sahibi **Yapay zekâ davet et** bölümünü açar ve yalnızca o toplantıya ait bir anahtar alır:
+
+```sh
+claude mcp add --transport http meeting https://meet.example.com/mcp --header "Authorization: Bearer otm_..."
+```
+
+> *abc-defg-hij toplantısına Scribe adıyla katıl. Dinle, API'mizle ilgili soruları yanıtla, sonunda yapılacakları sohbete yaz.*
+
+*"Kameraya bak"* ya da *"ekranıma bak"* dediğinde yapay zekâ tek bir fotoğraf ister. Bir kez ya da bu toplantı için izin verirsin, baktığını herkes görür, görüntünün kendisini hiçbir zaman almaz. Ayrıntılar: [Looking](docs/BOTS.md#looking-at-a-camera-or-a-screen).
+
+MCP destekleyen her istemci çalışır. Sesli botlar WebRTC olmadan, [ham ses taşıyan bir WebSocket](docs/BOTS.md#websocket-for-voice-bots) ile de katılabilir.
+
+## Başka model kullan
+
+| | Sözlü çeviri | Sohbet ve notlar |
+| --- | --- | --- |
+| **Gemini** | `gemini-4-live-translate` | `gemini-3.5-flash-lite` |
+| **OpenAI** | `gpt-realtime-translate` | `gpt-6-luna` |
+| **Ollama, Groq, OpenRouter, vLLM…** | | OpenAI uyumlu API'si olan her model |
+| **Geri kalan her şey** | istediğin dilde [küçük bir bağdaştırıcı](examples/speech_adapter.py) | |
+
+Model adları birer ayardır, yeni model çıkınca yeni sürüm beklemezsin. Birkaç tane yazarsan birbirinin yerine geçerler. Maliyetler, birden fazla anahtar ve bağdaştırıcı protokolü: [Providers](docs/PROVIDERS.md).
+
+## Bilmende fayda var
+
+- Ses ve görüntü yolda şifrelidir ama uçtan uca değil. Çeviri için sunucunun konuşmayı duyması gerekir. Bkz. [Security](SECURITY.md).
+- Sunucu hiçbir şey kaydetmez. Sohbet ve döküm bellekte durur, toplantıyla birlikte silinir. Toplantı sahibi kendi tarayıcısında kayıt alabilir; kayıt sürerken bunu herkes görür.
+- Bir sunucu birçok toplantı taşır ama bir toplantı tek sunucuda kalır. Odalar varsayılan olarak 50 kişiliktir.
+- Engelleme tarayıcıya göre çalışır, gizli pencere bunu aşar. Önemli toplantılarda bekleme odasını aç.
+- Chrome, Edge, Firefox ve Safari'nin güncel sürümleri için yapıldı. Her değişiklik Chromium ve Firefox'ta gerçek görüşmelerle test edilir.
+
+## Belgeler
+
+Belgeler İngilizcedir: [Ayarlar](docs/CONFIGURATION.md) · [Kurulum](docs/DEPLOYMENT.md) · [Sağlayıcılar](docs/PROVIDERS.md) · [Botlar ve yapay zekâ](docs/BOTS.md) · [Siteye gömme](docs/EMBEDDING.md) · [Değişiklikler](CHANGELOG.md)
 
 ## Katkı
 
-Katkılarınızı bekliyoruz. Önce [CONTRIBUTING.md](CONTRIBUTING.md) dosyasını okuyun; güvenlik açıklarını [SECURITY.md](SECURITY.md) dosyasında anlatıldığı gibi özel olarak bildirin.
+`cargo run` bir sunucu başlatır, bunun için anahtar gerekmez. Yol haritası [CONTRIBUTING.md](CONTRIBUTING.md) dosyasında. Arayüzü bir dile çevirmek iyi bir başlangıçtır: [tek dosya](web/src/locales/en.ts).
 
 ## Lisans
 
-[Apache License 2.0](LICENSE) ile lisanslanmıştır; kişisel ve ticari kullanıma, değiştirmeye ve yeniden dağıtıma izin verir. Atıf ve üçüncü taraf lisansları için [NOTICE](NOTICE) ve [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) dosyalarına bakın. Şirket ve sağlayıcı ticari markaları kendi sahiplerine aittir.
+[Apache 2.0](LICENSE), kişisel ve ticari kullanım için. [str0m](https://github.com/algesten/str0m), [axum](https://github.com/tokio-rs/axum), [rmcp](https://github.com/modelcontextprotocol/rust-sdk), [Svelte](https://svelte.dev) ve [lottie-web](https://github.com/airbnb/lottie-web) ile yapıldı.
 
-<div align="center">
-<br>
-<sub><a href="https://github.com/emreocell">Emre Öcel</a> tarafından geliştirildi</sub>
-</div>
+Animasyonlu emojiler Google'ın [Noto Animated Emoji](https://googlefonts.github.io/noto-emoji-animation/) setinden, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) lisansıyla. Resimlerdeki insanlar gerçek değil, bir görsel modeliyle üretildi.
+
+<p align="center">
+  <br>
+  <sub>Yapan: <a href="https://github.com/emreocell">Emre Öcel</a> · <a href="https://emreocel.com">emreocel.com</a></sub>
+</p>

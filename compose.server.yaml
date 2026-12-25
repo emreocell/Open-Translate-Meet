@@ -1,0 +1,21 @@
+# For a server with a domain. Set at least OTM_DOMAIN and a key in otm.env, open the ports
+# below in the firewall, then run: docker compose -f compose.server.yaml up -d
+services:
+  meet:
+    image: ghcr.io/emreocell/open-translate-meet:latest
+    build: .
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+      - '3478:3478/udp'
+      - '3478:3478/tcp'
+    env_file: otm.env
+    volumes:
+      - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+
+volumes:
+  data:
