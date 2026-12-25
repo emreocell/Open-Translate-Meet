@@ -128,7 +128,8 @@ test('a shared screen takes the stage', async ({ browser, page }) => {
       paint.fillStyle = `hsl(${(hue += 9)} 60% 50%)`
       paint.fillRect(0, 0, 1600, 900)
     }, 50)
-    navigator.mediaDevices.getDisplayMedia = async () => canvas.captureStream(15)
+    navigator.mediaDevices.getDisplayMedia = async () =>
+      ((window as any).shared = canvas.captureStream(15))
   })
   const bora = await person(browser, url, 'Bora', 'en')
   await page.getByRole('button', { name: 'Share screen' }).click()
@@ -138,6 +139,17 @@ test('a shared screen takes the stage', async ({ browser, page }) => {
   await expect.poll(width).toBe(1600)
   await page.getByRole('button', { name: 'Share screen' }).click()
   await expect(bora.locator('.focus')).toHaveCount(0)
+
+  await test.step('the button of the browser itself ends it too', async () => {
+    await page.getByRole('button', { name: 'Share screen' }).click()
+    await expect(bora.locator('.focus')).toContainText('Screen of Ada')
+    await page.evaluate(() => {
+      const [track] = (window as any).shared.getVideoTracks()
+      track.stop()
+      track.dispatchEvent(new Event('ended'))
+    })
+    await expect(bora.locator('.focus')).toHaveCount(0)
+  })
 })
 
 test('the host decides who comes in and who stays', async ({ browser, page }) => {

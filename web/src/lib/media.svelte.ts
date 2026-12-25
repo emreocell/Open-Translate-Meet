@@ -169,7 +169,8 @@ export class Media {
       }
       this[kind]?.stop()
       this[kind] = track
-      track.addEventListener('ended', () => {
+      // Not addEventListener: Firefox 162 never calls such a listener on a track.
+      track.onended = () => {
         if (this[kind] !== track || this.#leaving.has(track)) return
         this[kind] = null
         if (document.hidden) {
@@ -188,7 +189,7 @@ export class Media {
         this[kind === 'mic' ? 'micOn' : 'cameraOn'] = false
         this[kind === 'mic' ? 'micProblem' : 'cameraProblem'] = 'missing'
         this.onchange()
-      })
+      }
       if (kind === 'mic') {
         track.enabled = this.micOn
         this.micProblem = null
@@ -396,7 +397,7 @@ export class Media {
       const video = stream.getVideoTracks()[0]
       if (!video) return
       video.contentHint = 'detail'
-      video.addEventListener('ended', () => this.stopScreen())
+      video.onended = () => this.stopScreen()
       this.screen = stream
       this.onchange()
     } catch {

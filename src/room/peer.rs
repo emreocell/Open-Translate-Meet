@@ -286,7 +286,7 @@ impl Peer {
             .pending
             .take()
             .ok_or("no offer is waiting for an answer")?;
-        let answer = SdpAnswer::from_sdp_string(sdp).map_err(|e| e.to_string())?;
+        let answer = SdpAnswer::from_sdp_string(&unnamed(sdp)).map_err(|e| e.to_string())?;
         self.rtc
             .sdp_api()
             .accept_answer(pending, answer)
@@ -555,6 +555,17 @@ fn add_slots(api: &mut SdpApi, slots: &mut Vec<Slot>, audio: usize, video: usize
     }
 }
 
+/// The answer without the numbers (SSRC) of its streams, so that we learn each one from its first
+/// packet instead. str0m names one of the streams it knows in its reports on how fast packets
+/// arrive. Firefox throws a report away that names a stream it does not send yet, such as a screen
+/// nobody shares, and then takes the connection for a bad one and only sends the smallest picture.
+fn unnamed(answer: &str) -> String {
+    answer
+        .split_inclusive('\n')
+        .filter(|line| !line.starts_with("a=ssrc"))
+        .collect()
+}
+
 impl Drop for Peer {
     fn drop(&mut self) {
         self.net.unregister(&self.ufrag);
@@ -570,6 +581,14 @@ impl Drop for Peer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_names_no_streams() {
+        let answer = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:Pe2\r\na=ssrc:7 cname:x\r\n\
+                      a=ssrc-group:FID 7 8\r\na=sendonly\r\n";
+        let kept = "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:Pe2\r\na=sendonly\r\n";
+        assert_eq!(unnamed(answer), kept);
+    }
 
     #[test]
     fn timestamps_stay_continuous_across_sources() {

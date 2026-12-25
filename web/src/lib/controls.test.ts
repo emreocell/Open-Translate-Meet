@@ -279,6 +279,7 @@ class Phone {
 
 class FakeTrack extends EventTarget {
   readyState = 'live'
+  onended: ((event: Event) => void) | null = null
   enabled = true
   muted = false
   contentHint = ''
@@ -297,7 +298,7 @@ class FakeTrack extends EventTarget {
   end() {
     if (this.readyState === 'ended') return
     this.readyState = 'ended'
-    this.dispatchEvent(new Event('ended'))
+    this.onended?.(new Event('ended'))
   }
 }
 
