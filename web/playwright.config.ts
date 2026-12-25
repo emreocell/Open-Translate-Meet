@@ -44,7 +44,6 @@ export default defineConfig({
           firefoxUserPrefs: {
             'media.navigator.streams.fake': true,
             'media.navigator.permission.disabled': true,
-            'media.peerconnection.ice.loopback': true,
           },
         },
       },
@@ -52,8 +51,9 @@ export default defineConfig({
   ],
   webServer: [
     { command: `node tests/provider.mjs ${port + 1}`, url: `http://127.0.0.1:${port + 2}` },
+    // Without --public-ip 127.0.0.1, since Firefox makes no media connection to that address.
     {
-      command: `"${binary}" --listen 127.0.0.1:${port} --media-port ${port + 1000} --public-ip 127.0.0.1 --data-dir test-results/data`,
+      command: `"${binary}" --listen 127.0.0.1:${port} --media-port ${port + 1000} --data-dir test-results/data`,
       env: {
         OTM_CONFIG: 'none.env',
         OTM_EMBED_ORIGINS: `http://localhost:${port + 3}`,

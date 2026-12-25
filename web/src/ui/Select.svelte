@@ -57,8 +57,9 @@
   }
 
   function opening(event: ToggleEvent) {
-    if (event.newState !== 'open') return
-    open = true
+    // The toggle event comes later. A key pressed in between would still find the list open.
+    open = event.newState === 'open'
+    if (!open) return
     text = ''
     active = Math.max(
       0,

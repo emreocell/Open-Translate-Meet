@@ -183,7 +183,7 @@ test('a busy shared screen still fits, and the mini window asks too', async ({ p
   await expect(page.locator('.focus')).toContainText('Screen of Ada')
 
   const floats = await page.evaluate(() => 'documentPictureInPicture' in window)
-  test.skip(!floats, 'Chrome and Edge')
+  test.skip(!floats, 'No mini window in this browser')
   const opening = page.context().waitForEvent('page')
   await page.getByRole('button', { name: 'Mini window' }).click()
   const mini = await opening

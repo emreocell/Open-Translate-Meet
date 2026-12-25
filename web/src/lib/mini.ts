@@ -1,6 +1,6 @@
 import type { PeerId, Person } from './protocol'
 
-/** Chrome and Edge can keep a real page above all other windows. */
+/** Chrome, Edge and new versions of Firefox can keep a real page above all other windows. */
 export const canFloat = typeof window !== 'undefined' && 'documentPictureInPicture' in window
 
 /** Who has the floor, for a view with room for one. */

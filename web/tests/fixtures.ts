@@ -89,6 +89,10 @@ export const test = base.extend({
   page: async ({ page }, use) => {
     await page.addInitScript(prepare)
     await use(page)
+    // Playwright cannot close Firefox while a mini window is open.
+    await page
+      .evaluate(() => (window as any).documentPictureInPicture?.window?.close())
+      .catch(() => {})
     // Otherwise they stay in their meetings, with video, until the last test is over.
     await Promise.all(guests.splice(0).map((guest) => guest.close()))
   },
@@ -133,6 +137,18 @@ export async function choose(page: Page, label: string, value: string) {
   await page.getByRole('combobox', { name: label, exact: true }).click()
   await page.locator(`[role="option"][data-value="${value}"]:visible`).click()
 }
+
+/** Firefox processes no sound on a computer without a sound output. The CI has one, so there it must. */
+export const processesSound = async (page: Page) =>
+  !!process.env.CI ||
+  (await page.evaluate(async () => {
+    const context = new AudioContext()
+    void context.resume()
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    const { currentTime } = context
+    await context.close()
+    return currentTime > 0
+  }))
 
 export { expect } from '@playwright/test'
 export type { Browser, Page } from '@playwright/test'

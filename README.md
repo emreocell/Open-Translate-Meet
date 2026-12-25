@@ -48,6 +48,8 @@ docker run -p 8080:8080 -p 3478:3478/udp -p 3478:3478/tcp \
   ghcr.io/emreocell/open-translate-meet
 ```
 
+Firefox sends no media to `127.0.0.1`. To use it, or to let other devices join, put your computer's own address there, such as `192.168.1.20`.
+
 Meetings work without a key too, only without the interpreter. With several free keys, separated by commas, `otm` spreads the work and moves on when one is used up. See [Providers](docs/PROVIDERS.md#several-keys).
 
 <details>

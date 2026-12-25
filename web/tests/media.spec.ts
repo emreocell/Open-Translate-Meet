@@ -1,4 +1,4 @@
-import { expect, phone, test, visitor, type Browser, type Page } from './fixtures'
+import { expect, processesSound, phone, test, visitor, type Browser, type Page } from './fixtures'
 
 // The server lets one address start only so many meetings, and each file starts several.
 test.use({ extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.30' } })
@@ -136,14 +136,16 @@ test('everything on a phone is large enough for a finger', async ({ browser, pag
   }
 })
 
-test('noise suppression is a choice, and stays one', async ({ page }) => {
+test('noise suppression is a choice, and stays one', async ({ page, browserName }) => {
   await host(page)
   const settings = () =>
-    page.evaluate(() => {
+    page.evaluate((firefox) => {
       const [connection] = (window as any).connections as RTCPeerConnection[]
       const track = connection!.getSenders().find((s) => s.track?.kind === 'audio')?.track
-      return { on: track?.getSettings().noiseSuppression, state: track?.readyState }
-    })
+      // The fake microphone of Firefox cannot filter, so there it counts what the app asked for.
+      const from = firefox ? track?.getConstraints() : track?.getSettings()
+      return { on: from?.noiseSuppression, state: track?.readyState }
+    }, browserName === 'firefox')
   await expect.poll(settings).toEqual({ on: true, state: 'live' })
   await page.getByRole('button', { name: 'More' }).click()
   await page.getByRole('menuitem', { name: 'Camera and sound' }).click()
@@ -202,6 +204,7 @@ test('somebody who talks while muted is told so', async ({ browser, page }) => {
     }
   })
   const url = await host(page)
+  test.skip(!(await processesSound(page)), 'No sound output')
   await guest(browser, url, 'Bora')
   await mic(page).click()
   const hint = page.getByText('You are talking, but your microphone is off.')

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { choose, expect, test, visitor, type Browser, type Page } from './fixtures'
+import { choose, expect, processesSound, test, visitor, type Browser, type Page } from './fixtures'
 
 async function person(browser: Browser, url: string, name: string, language: string) {
   const page = await visitor(browser)
@@ -37,21 +37,22 @@ const frames = (page: Page) =>
     return (await decoded()) - before
   })
 
-/** Loudest sample heard on one audio element within half a second. */
+/**
+ * The loudest sound that comes out of one audio element within two seconds. The connection knows it,
+ * also on machines without a sound card, where an AudioContext may never start.
+ */
 const loudness = (page: Page, track: string) =>
   page.locator(`audio[data-track="${track}"]`).evaluate(async (audio: HTMLAudioElement) => {
-    if (!audio.srcObject) return 0
-    const context = new AudioContext()
-    const analyser = context.createAnalyser()
-    context.createMediaStreamSource(audio.srcObject as MediaStream).connect(analyser)
-    const samples = new Float32Array(analyser.fftSize)
+    const [sound] = (audio.srcObject as MediaStream | null)?.getAudioTracks() ?? []
+    const connection = (window as any).connections.at(-1) as RTCPeerConnection
+    const receiver = connection.getReceivers().find((r) => r.track.id === sound?.id)
+    if (!receiver || audio.paused) return 0
     let peak = 0
     for (let i = 0; i < 20; i++) {
       await new Promise((resolve) => setTimeout(resolve, 100))
-      analyser.getFloatTimeDomainData(samples)
-      peak = Math.max(peak, ...samples.map(Math.abs))
+      for (const s of (await receiver.getStats()).values())
+        if (s.type === 'inbound-rtp') peak = Math.max(peak, s.audioLevel ?? 0)
     }
-    await context.close()
     return peak
   })
 
@@ -233,7 +234,10 @@ test('the mini window follows the call above other windows', async ({ browser, p
     }
   })
   const url = await newRoom(page)
-  test.skip(!(await page.evaluate(() => 'documentPictureInPicture' in window)), 'Chrome and Edge')
+  test.skip(
+    !(await page.evaluate(() => 'documentPictureInPicture' in window)),
+    'No mini window in this browser',
+  )
   await page.getByLabel('Your name').fill('Ada')
   await page.getByRole('button', { name: 'Join now' }).click()
   const bora = await person(browser, url, 'Bora', 'en')
@@ -326,6 +330,6 @@ test('a recording holds picture and sound, and nobody misses that it runs', asyn
   }, data)
   expect(found.width).toBe(1280)
   expect(Math.min(...found.vivid)).toBeGreaterThan(40)
-  expect(found.loudest).toBeGreaterThan(0.02)
+  if (await processesSound(page)) expect(found.loudest).toBeGreaterThan(0.02)
   expect(found.length).toBeGreaterThan(4)
 })

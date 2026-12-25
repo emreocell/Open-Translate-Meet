@@ -103,6 +103,28 @@ test('lists work with the keyboard and find languages by either name', async ({ 
   await expect(page.getByRole('button', { name: 'Şimdi katıl' })).toBeVisible()
 })
 
+test('a list that opens again right after a choice loses no letters', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Start a meeting' }).click()
+  const field = page.getByLabel('Your language')
+  await field.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('combobox', { name: 'Search' })).toBeFocused()
+  // Both keys in one go, before the browser gets to tell that the list has closed.
+  const open = await field.evaluate((button) => {
+    const press = () =>
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      )
+    press()
+    button.focus()
+    return !press()
+  })
+  expect(open).toBe(true)
+  await page.keyboard.type('zzz')
+  await expect(page.getByText('Nothing found')).toBeVisible()
+})
+
 test('no element looks like the browser made it', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Start a meeting' }).click()
@@ -136,7 +158,10 @@ test('the example conversation stays calm while people use the page', async ({ p
   await page.goto('/')
   const example = page.locator('figure')
   await expect(example).toBeVisible()
-  await example.evaluate((figure) => {
+  await example.evaluate(async (figure) => {
+    // On a slow machine the animations have not begun yet, and beginning is no restart.
+    await Promise.all(figure.getAnimations({ subtree: true }).map((a) => a.ready))
+    for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
     ;(window as any).restarts = 0
     for (const type of ['animationstart', 'animationcancel']) {
       figure.addEventListener(type, () => (window as any).restarts++, true)

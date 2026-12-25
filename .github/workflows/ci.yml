@@ -65,6 +65,13 @@ jobs:
         working-directory: web
       - run: pnpm exec playwright install --with-deps chromium firefox
         working-directory: web
+      - name: A sound card, without which Firefox processes no sound
+        run: |
+          sudo apt-get install --yes --no-install-recommends pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=speaker
+          pactl set-default-sink speaker
+          pactl info
       - run: pnpm exec playwright test
         working-directory: web
       - uses: actions/upload-artifact@v7

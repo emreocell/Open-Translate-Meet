@@ -48,6 +48,8 @@ docker run -p 8080:8080 -p 3478:3478/udp -p 3478:3478/tcp \
   ghcr.io/emreocell/open-translate-meet
 ```
 
+Firefox `127.0.0.1` adresine ses ve görüntü göndermez. Firefox kullanacaksan ya da başka cihazlar da katılacaksa oraya bilgisayarının kendi adresini yaz, örneğin `192.168.1.20`.
+
 Toplantılar anahtarsız da çalışır, yalnızca tercüman olmaz. Virgülle ayırarak birkaç ücretsiz anahtar verirsen `otm` işi paylaştırır, birinin kotası dolunca diğerine geçer. Ayrıntılar: [Providers](docs/PROVIDERS.md#several-keys).
 
 <details>

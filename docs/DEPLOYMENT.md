@@ -128,6 +128,7 @@ The web page works over port 443, while media needs port 3478. Check in this ord
 1. The firewall of the server **and** the one in your provider's panel let 3478 in, UDP and TCP.
 2. `otm` prints a media address when it starts. If that is a private one, such as `10.x` or `172.17.x`, set `OTM_PUBLIC_IP`.
 3. Some company networks only allow port 443. Media can use it on a second address, with `OTM_MEDIA_PORT=443`.
+4. Only Firefox is affected, on your own computer: it makes no media connection to `127.0.0.1`. Set `OTM_PUBLIC_IP` to the address your computer has in its network.
 
 ## Updates
 
