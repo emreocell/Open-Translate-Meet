@@ -25,6 +25,9 @@ const MAX_TCP_CLIENTS: usize = 2048;
 const STUN_COOKIE: [u8; 4] = [0x21, 0x12, 0xA4, 0x42];
 
 pub struct Packet {
+    /// When it reached the socket. Browsers judge the connection by this, and a busy meeting must not
+    /// look like a slow network to them.
+    pub at: Instant,
     pub peer: PeerId,
     pub proto: Protocol,
     pub source: SocketAddr,
@@ -228,6 +231,7 @@ impl MediaNet {
             if let Some((route, seen)) = routes.get_mut(&source) {
                 *seen = now;
                 let packet = Packet {
+                    at: now,
                     peer: route.peer,
                     proto: Protocol::Udp,
                     source,
@@ -294,6 +298,7 @@ impl MediaNet {
             // The first packet has to identify a peer. Anything else is not a browser.
             let Some(route) = &route else { break Ok(()) };
             let packet = Packet {
+                at: Instant::now(),
                 peer: route.peer,
                 proto: Protocol::Tcp,
                 source,

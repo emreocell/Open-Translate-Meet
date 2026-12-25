@@ -329,7 +329,7 @@ impl Peer {
             return;
         };
         let input = Input::Receive(
-            Instant::now(),
+            packet.at,
             Receive {
                 proto: packet.proto,
                 source: packet.source,
