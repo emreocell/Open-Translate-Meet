@@ -1,0 +1,239 @@
+//! What happened in a meeting, for agents that read along at their own pace.
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use serde::Serialize;
+use tokio::sync::watch;
+
+use super::protocol::PeerId;
+
+const KEEP: usize = 2000;
+
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Entry {
+    /// Somebody finished speaking, or paused
+    Said {
+        id: PeerId,
+        name: String,
+        lang: Option<String>,
+        text: String,
+        /// This goes on with what the same person said just before
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        continues: bool,
+    },
+    /// What became of your own words. Only you get this
+    Speech {
+        id: PeerId,
+        /// Counts what you said, from 1
+        say_id: u64,
+        result: Outcome,
+        /// About how much people heard of it, when it was interrupted
+        #[serde(skip_serializing_if = "Option::is_none")]
+        heard: Option<String>,
+        /// The model that spoke, when it was not the usual one
+        #[serde(skip_serializing_if = "Option::is_none")]
+        route: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    Chat {
+        from: PeerId,
+        name: String,
+        text: String,
+    },
+    Joined {
+        id: PeerId,
+        name: String,
+    },
+    Left {
+        id: PeerId,
+        name: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// Everything was spoken
+    Finished,
+    /// Somebody spoke up, or a host silenced you
+    Interrupted,
+    /// Not spoken. People read it in the chat instead
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+pub struct Record {
+    /// Pass the last one you saw as `after` to get only newer entries
+    pub seq: u64,
+    /// Milliseconds since the Unix epoch
+    pub at: u64,
+    #[serde(flatten)]
+    pub entry: Entry,
+}
+
+#[derive(Default)]
+struct Inner {
+    records: VecDeque<Record>,
+    last: u64,
+    closed: bool,
+}
+
+pub struct Log {
+    inner: Mutex<Inner>,
+    changed: watch::Sender<u64>,
+}
+
+impl Default for Log {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::default(),
+            changed: watch::channel(0).0,
+        }
+    }
+}
+
+impl Log {
+    pub fn push(&self, entry: Entry) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.last += 1;
+        let record = Record {
+            seq: inner.last,
+            at: super::now_ms(),
+            entry,
+        };
+        inner.records.push_back(record);
+        if inner.records.len() > KEEP {
+            inner.records.pop_front();
+        }
+        self.changed.send_replace(inner.last);
+    }
+
+    /// A deleted message is gone for those who read along later, too.
+    pub fn forget_chat(&self, by: PeerId, said: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        let found = inner.records.iter().rposition(
+            |r| matches!(&r.entry, Entry::Chat { from, text, .. } if *from == by && text == said),
+        );
+        if let Some(index) = found {
+            inner.records.remove(index);
+        }
+    }
+
+    pub fn close(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.closed = true;
+        self.changed.send_replace(inner.last + 1);
+    }
+
+    pub fn closed(&self) -> bool {
+        self.inner.lock().unwrap().closed
+    }
+
+    pub fn last(&self) -> u64 {
+        self.inner.lock().unwrap().last
+    }
+
+    pub fn after(&self, seq: u64) -> Vec<Record> {
+        let inner = self.inner.lock().unwrap();
+        inner
+            .records
+            .iter()
+            .filter(|r| r.seq > seq)
+            .cloned()
+            .collect()
+    }
+
+    /// Returns at once when there is something new, and otherwise waits for it.
+    pub async fn wait(&self, seq: u64, wait: Duration) -> Vec<Record> {
+        let mut changed = self.changed.subscribe();
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            changed.borrow_and_update();
+            let found = self.after(seq);
+            if !found.is_empty() || self.closed() {
+                return found;
+            }
+            match tokio::time::timeout_at(deadline, changed.changed()).await {
+                Ok(Ok(())) => {}
+                _ => return vec![],
+            }
+        }
+    }
+}
+
+impl Record {
+    /// Whether this is news for an agent. It knows what it did itself, but not how that went.
+    pub fn is_for(&self, peer: PeerId) -> bool {
+        match &self.entry {
+            Entry::Said { id, .. } | Entry::Joined { id, .. } | Entry::Left { id, .. } => {
+                *id != peer
+            }
+            Entry::Chat { from, .. } => *from != peer,
+            Entry::Speech { id, .. } => *id == peer,
+        }
+    }
+
+    /// Whether an agent that waits should be told at once. That its own words went well can wait
+    /// until somebody says something.
+    pub fn is_urgent(&self) -> bool {
+        let Entry::Speech { result, .. } = &self.entry else {
+            return true;
+        };
+        *result == Outcome::Failed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn waiting_readers_wake_up_and_miss_nothing() {
+        let log = Arc::new(Log::default());
+        log.push(Entry::Joined {
+            id: PeerId(1),
+            name: "A".into(),
+        });
+        assert_eq!(log.wait(0, Duration::ZERO).await.len(), 1);
+        assert!(log.wait(1, Duration::from_millis(5)).await.is_empty());
+        let reader = tokio::spawn({
+            let log = log.clone();
+            async move { log.wait(1, Duration::from_secs(5)).await }
+        });
+        tokio::task::yield_now().await;
+        log.push(Entry::Chat {
+            from: PeerId(1),
+            name: "A".into(),
+            text: "hi".into(),
+        });
+        let found = reader.await.unwrap();
+        assert_eq!(found[0].seq, 2);
+
+        log.forget_chat(PeerId(2), "hi");
+        assert_eq!(log.after(1).len(), 1);
+        log.forget_chat(PeerId(1), "hi");
+        assert!(log.after(1).is_empty());
+        assert_eq!(log.last(), 2);
+        assert!(!found[0].is_for(PeerId(1)) && found[0].is_for(PeerId(2)));
+        let speech = |result| Record {
+            seq: 3,
+            at: 0,
+            entry: Entry::Speech {
+                id: PeerId(1),
+                say_id: 1,
+                result,
+                heard: None,
+                route: None,
+                note: None,
+            },
+        };
+        let finished = speech(Outcome::Finished);
+        assert!(finished.is_for(PeerId(1)) && !finished.is_for(PeerId(2)));
+        assert!(!finished.is_urgent() && speech(Outcome::Failed).is_urgent());
+    }
+}

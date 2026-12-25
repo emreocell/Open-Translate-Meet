@@ -1,179 +1,198 @@
-<div align="center">
+<p align="center">
+  <a href="#quick-start"><img src="docs/images/banner.webp" alt="Open Translate Meet. Speak your language. Hear theirs in yours." width="100%"></a>
+</p>
 
-<img src="docs/images/banner.svg" alt="Open Translate Meet" width="100%">
+<p align="center">
+  <b>English</b> · <a href="README.tr.md">Türkçe</a>
+</p>
 
-<br>
+<p align="center">
+  <a href="https://github.com/emreocell/Open-Translate-Meet/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/emreocell/Open-Translate-Meet/ci.yml?branch=main&label=tests&style=flat-square&labelColor=0b0e14&color=2b5fe0" alt="Tests"></a>
+  <a href="https://github.com/emreocell/Open-Translate-Meet/releases/latest"><img src="https://img.shields.io/github/v/release/emreocell/Open-Translate-Meet?label=release&style=flat-square&labelColor=0b0e14&color=2b5fe0" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-2b5fe0?style=flat-square&labelColor=0b0e14" alt="License: Apache 2.0"></a>
+  <a href="https://github.com/emreocell/Open-Translate-Meet/pkgs/container/open-translate-meet"><img src="https://img.shields.io/badge/Docker-ghcr.io-2b5fe0?style=flat-square&labelColor=0b0e14&logo=docker&logoColor=white" alt="Docker"></a>
+  <a href="docs/BOTS.md"><img src="https://img.shields.io/badge/MCP-built_in-2b5fe0?style=flat-square&labelColor=0b0e14&logo=modelcontextprotocol&logoColor=white" alt="MCP built in"></a>
+</p>
 
-**English** · [Türkçe](README.tr.md)
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#bring-your-ai">Bring your AI</a> ·
+  <a href="#use-another-model">Models</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
 
-<br>
+**Open Translate Meet** is a video meeting app with a live interpreter. Everyone picks a language, talks as usual, and hears and reads the others in their own.
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-EEF3F7?style=flat-square&labelColor=0B0C0E)](LICENSE)
-[![Quality](https://img.shields.io/github/actions/workflow/status/emreocell/Open-Translate-Meet/quality.yml?branch=main&style=flat-square&label=quality&labelColor=0B0C0E&color=2B3036)](https://github.com/emreocell/Open-Translate-Meet/actions/workflows/quality.yml)
-[![PHP](https://img.shields.io/badge/PHP-8.2%2B-EEF3F7?style=flat-square&labelColor=0B0C0E)](composer.json)
-[![LiveKit](https://img.shields.io/badge/media-LiveKit-EEF3F7?style=flat-square&labelColor=0B0C0E)](https://livekit.io)
-[![Languages](https://img.shields.io/badge/UI-12%20languages-EEF3F7?style=flat-square&labelColor=0B0C0E)](assets/i18n)
-
-[Quick start](#quick-start) · [Features](#features) · [Architecture](#architecture) · [Integrations](#integrations) · [Documentation](#documentation) · [Contributing](#contributing)
-
-</div>
-
-<br>
-
-**Open Translate Meet** is a self-hosted video meeting application with optional real-time speech translation. It is built with plain PHP, browser JavaScript and [LiveKit](https://livekit.io), and ships with a standalone administrator interface. No proprietary management panel, application WebSocket server or application database is required.
-
-You control the branding, credentials, meeting policies and data retention. **AI features and persistent transcripts are disabled by default.**
-
-<br>
-
-## Features
-
-<img src="docs/images/features.svg" alt="Key features" width="100%">
-
-- **Meetings:** video, microphone, screen sharing, device selection, chat and bounded image/video attachments.
-- **Access control:** separate participant invitations and private host capabilities, server-side moderation, waiting-room admission, room expiration and permanent closure.
-- **Speech translation (optional):** Gemini Live translation, in-meeting speaking/listening language changes, reconnection status and an original-audio fallback.
-- **Chat translation (optional):** Gemini or any OpenAI-compatible text endpoint. The original message always stays available.
-- **Transcripts and summaries (optional):** per-speaker consent, a separate consent for AI summaries, JSON/text export and evidence-linked draft summaries.
-- **Booking (optional):** requests, approval, cancellation and rescheduling with local availability or Google Calendar, plus configurable SMTP notifications.
-- **Administration:** room and booking management, provider status and usage counters. Browser-reported audio and operator-rate estimates are clearly distinguished from provider billing.
-
-<br>
-
-## Architecture
-
-<img src="docs/images/architecture.svg" alt="Architecture overview" width="100%">
-
-LiveKit carries the media and the PHP application controls admission and retained state. A configured Gemini project receives the audio of each translating speaker. Text and summary providers receive only the content needed for the requested feature. See the [data-flow and privacy guide](docs/PRIVACY.md).
-
-<br>
+You run it yourself. It is one file without a database or a separate media server, and the only thing it needs is an API key for Gemini, which you can get for free.
 
 ## Quick start
 
-**Requirements**
+Get a free key from [Google AI Studio](https://aistudio.google.com/apikey). Then pick one:
 
-- PHP **8.2+** with `curl`, `fileinfo`, `gd`, `mbstring`, `openssl` and `session`
-- Composer 2
-- HTTPS for real browser media
-- LiveKit Cloud or a self-hosted LiveKit server
-- FFmpeg and FFprobe (only for video attachments)
-
-**Install**
+**Download** the archive for your system from the [latest release](https://github.com/emreocell/Open-Translate-Meet/releases/latest), unpack it, and run
 
 ```sh
-git clone https://github.com/emreocell/Open-Translate-Meet.git
-cd Open-Translate-Meet
-composer install --no-dev --no-scripts --no-plugins --prefer-dist
-
-export MEET_PRIVATE_DIR=/absolute/path/outside-the-web-root/meeting-private
-php bin/init-config.php
+./otm setup    # asks for the key
+./otm          # open http://localhost:8080
 ```
 
-Edit the generated private `.env` and set `APP_URL`, `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`. `APP_SECRET` is already generated; do not replace it with a provider key. Use the same `MEET_PRIVATE_DIR` in PHP-FPM, Apache or the container environment.
+On Windows, type `.\otm` instead of `./otm`.
 
-**Run locally**
+**Or use Docker**
 
 ```sh
-php bin/set-admin.php
-php bin/check-config.php
-php -S localhost:8080 -t . deploy/dev-router.php
+docker run -p 8080:8080 -p 3478:3478/udp -p 3478:3478/tcp \
+  -e OTM_PUBLIC_IP=127.0.0.1 -e GEMINI_API_KEY=your-key \
+  ghcr.io/emreocell/open-translate-meet
 ```
 
-Open **http://localhost:8080/admin/**, sign in, create a room and share its **participant** link. The private host link grants meeting control, so keep it to yourself.
+Meetings work without a key too, only without the interpreter. With several free keys, separated by commas, `otm` spreads the work and moves on when one is used up. See [Providers](docs/PROVIDERS.md#several-keys).
 
-> [!NOTE]
-> The PHP development server is for local smoke tests only. For real users, use the supplied Apache or Nginx configuration or the Docker setup described in the [self-hosting guide](docs/SELF_HOSTING.md). Configure LiveKit's signed webhook to `APP_URL/api/livekit-webhook.php`. Self-hosted LiveKit must also set `room.auto_create: false`.
-
+<details>
+<summary><b>macOS or Windows warns about the file</b></summary>
 <br>
 
-## Integrations
+The programs are not signed. On macOS, allow it once with `xattr -d com.apple.quarantine otm`. On Windows, choose *More info* and *Run anyway*. Every release lists checksums, and `gh attestation verify <archive> --repo emreocell/Open-Translate-Meet` proves that GitHub built it from this code.
 
-Enable only what you need.
+</details>
 
-| Capability | Configuration | External requirement |
-| :--- | :--- | :--- |
-| Basic meetings | `LIVEKIT_URL`, key, secret | LiveKit Cloud account or your own server |
-| Speech translation | `TRANSLATION_PROVIDER=gemini`, explicit `GEMINI_MODEL`, API key | A model with Live translation and ephemeral credentials |
-| Chat translation and summaries | `TEXT_PROVIDER`, `TEXT_MODEL`, `TEXT_API_KEY` | A text generation API (OpenAI-compatible endpoints supported) |
-| Persistent transcript | `TRANSCRIPT_ENABLED=true`, host enables capture, speakers opt in | Live captions |
-| Booking | `BOOKING_ENABLED=true` | Local calendar by default; Google OAuth when selected |
-| Notifications | SMTP settings and owner email | An SMTP account |
-
-No model is selected silently. Model IDs, supported languages, quota and availability change, so choose a model supported by your account using the provider's current documentation. Provider quota and billing apply. An unconfigured translation provider leaves normal meetings fully available. This is not an offline translation engine.
-
-<br>
-
-## Project layout
-
-| Path | Purpose |
-| :--- | :--- |
-| `api/` | Authentication, room state, provider adapters, booking, transcripts, attachments |
-| `assets/js/` | Browser meeting, translation, chat, admin and accessibility behavior |
-| `assets/i18n/` | Interface catalogs in 12 languages |
-| `admin/` | Standalone administrator interface |
-| `privacy/`, `randevu/` | Privacy information and the independent booking page |
-| `bin/` | Local configuration and administrator commands |
-| `deploy/` | Apache, Nginx, PHP and development-server examples |
-| `tests/` | Regression tests and isolated protocol integration tests |
-| `LICENSES/` | Third-party license texts and notices |
-
-<br>
-
-## Verification
+### Share it from your own computer
 
 ```sh
-npm ci --ignore-scripts
-npm run vendor:verify
-npm test
-php tests/backend_security.php
-php tests/portability.php
-php tests/root_security_review.php
-php tests/bookings.php
-php tests/bookings.php google
-python3 tests/integration_backend.py
-composer audit
-npm audit --omit=dev
+./otm --tunnel
 ```
 
-Node 22+ is development tooling only; the deployed application serves committed browser assets without a build step. CI also checks PHP/JS syntax, dependency manifests, secrets, browser fixtures and the container image.
+This prints a public `https://….trycloudflare.com` address, through a free Cloudflare Tunnel. No server, domain or account. It needs [cloudflared](docs/DEPLOYMENT.md#from-your-own-computer), and sound and pictures travel directly through your home router.
 
-> [!IMPORTANT]
-> The isolated integration tests stub provider protocols. They do **not** prove real microphone, WebRTC, Gemini, Google or SMTP behavior. See the [testing guide](docs/TESTING.md) for live acceptance checks.
+Only for your own devices, or your team? `./otm --tailscale` gives the server an `https://` address in your [Tailscale](docs/DEPLOYMENT.md#on-your-tailscale-network) network that nobody else can open.
 
+<details>
+<summary><b>On a server, with your own domain</b></summary>
 <br>
 
-## Scope and limits
+Point the domain at the server, open ports 80, 443 and 3478 (UDP and TCP), and start it with the domain. The certificate comes by itself.
 
-- Default capacity is eight participants. Raising it changes a deployment ceiling; it does not demonstrate media capacity or provider quota.
-- The file store uses filesystem locks and targets a single application host, not uncoordinated replicas or eventually consistent network filesystems.
-- Anonymous-device bans can be evaded by clearing browser storage or switching devices. Use a password and host admission when identity matters. See the [security model](docs/SECURITY_MODEL.md).
-- Target browsers are current desktop Chrome, Edge, Firefox and Safari. Device selection, system-audio sharing and autoplay differ between them, and mobile browsers may suspend media in the background.
+```sh
+OTM_DOMAIN=meet.example.com GEMINI_API_KEY=your-key OTM_CREATE_KEY=a-passphrase ./otm
+```
 
+Docker Compose, systemd and reverse proxies are covered in [Deployment](docs/DEPLOYMENT.md).
+
+</details>
+
+<details>
+<summary><b>Inside your own site</b></summary>
 <br>
+
+```html
+<script src="https://meet.example.com/embed.js" async></script>
+<translate-meeting room="abc-defg-hij" name="Ada" lang="en"></translate-meeting>
+```
+
+Allow your site on the server first, with `OTM_EMBED_ORIGINS`. See [Embedding](docs/EMBEDDING.md).
+
+</details>
+
+## Features
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/language.webp" alt="The language menu in a meeting"><br><b>Choose what you hear.</b> The original voice stays in the background, as loud as you like.</td>
+    <td width="50%"><img src="docs/images/transcript.webp" alt="The transcript next to the meeting"><br><b>Read along.</b> Captions and the transcript show the translation and the original words.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/chat.webp" alt="The translated chat"><br><b>Chat in any language.</b> Each reader sees it in their own.</td>
+    <td><img src="docs/images/notes.webp" alt="Meeting notes with decisions and tasks"><br><b>Leave with notes.</b> A summary with decisions and tasks, in your language.</td>
+  </tr>
+</table>
+
+| | |
+| --- | --- |
+| **In the meeting** | Screen sharing, chat, raised hands and animated reactions. Grid or speaker view, full screen, and any picture large with one tap. |
+| **While you work** | A mini window shows who speaks, or the shared screen. Push to talk and other shortcuts: press `?` to see them. |
+| **On a phone** | Front and back camera, a QR code that brings it into the meeting on your screen, and a data saver for weak connections. |
+| **Sound** | Noise suppression, a hint when you talk while muted, and a volume for each person. |
+| **Privacy** | Waiting room, passwords and a lock. The server never writes chat or transcripts to its disk. |
+| **To keep** | Hosts record the meeting to their own computer, and everybody sees that while it runs. |
+
+<img src="docs/images/host.webp" alt="A host puts Lucía in front for everyone and opens the menu with mute, camera off and remove" width="100%">
+
+**Hosts keep order.** They mute somebody, turn off a camera or a shared screen, put one picture in front for everyone, decide what guests may use, remove and block people, and name co-hosts. Nobody can turn on somebody else's microphone or camera, only ask for it.
+
+<img src="docs/images/themes.webp" alt="The start page in six themes: blue, purple, green, orange, pink and gray" width="100%">
+
+**Six themes, light and dark.** Everyone picks their own, and `OTM_THEME` sets the one your visitors see first.
+
+## How it works
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-dark.webp">
+  <img src="docs/images/flow-light.webp" alt="Kenji speaks Japanese. The otm server forwards his voice and video, and asks one interpreter per language. Maya hears English, Lucía hears Spanish and Deniz hears Turkish. Bots join over MCP or WebSocket. Gemini, OpenAI or your own model translates." width="100%">
+</picture>
+
+Interpreting happens on the server, so ten people who listen in Spanish cost as much as one, silence costs nothing, and your API key never reaches a browser.
+
+| | |
+| --- | --- |
+| Download | about 21 MB, web app included |
+| Memory when idle | 11 MB |
+| Memory in a call with four cameras and four languages | 41 MB |
+| Needs a database, Redis, or a media server | no |
+
+<sub>Measured with version 1.0.0 in its container on Linux x64, with a stand-in for the interpreter.</sub>
+
+## Bring your AI
+
+<img src="docs/images/invite-ai.webp" alt="The dialog that invites an AI into the meeting" width="100%">
+
+Agents are participants with a name, a voice and a raised hand. The host opens **Invite an AI**, and gets a key for this one meeting:
+
+```sh
+claude mcp add --transport http meeting https://meet.example.com/mcp --header "Authorization: Bearer otm_..."
+```
+
+> *Join abc-defg-hij as Scribe. Listen, answer questions about our API, and write the action items into the chat at the end.*
+
+Say *"look at my camera"* or *"look at my screen"*, and the agent asks for one picture. You allow it once or for this meeting, everybody sees that it looked, and it never gets the video. See [Looking](docs/BOTS.md#looking-at-a-camera-or-a-screen).
+
+Any MCP client works. Voice bots can use a plain [WebSocket with raw audio](docs/BOTS.md#websocket-for-voice-bots) instead, without WebRTC.
+
+## Use another model
+
+| | Interpreting | Chat and notes |
+| --- | --- | --- |
+| **Gemini** | `gemini-4-live-translate` | `gemini-3.5-flash-lite` |
+| **OpenAI** | `gpt-realtime-translate` | `gpt-6-luna` |
+| **Ollama, Groq, OpenRouter, vLLM…** | | any model with an OpenAI-compatible API |
+| **Anything else** | a [small adapter](examples/speech_adapter.py) in any language | |
+
+Model names are settings, so a new model needs no new version. Name several and they step in for each other. See [Providers](docs/PROVIDERS.md) for costs, several keys, and the adapter protocol.
+
+## Good to know
+
+- Media is encrypted on the way, but not end to end. The server has to hear speech to have it interpreted. See [Security](SECURITY.md).
+- The server records nothing. Chat and transcripts live in memory and disappear with the meeting. A host can record in their own browser, and everybody sees that while it runs.
+- One server holds many meetings, but a meeting lives on one server. Rooms take up to 50 people by default.
+- Blocking somebody works per browser, and a private window gets around it. Turn on the waiting room when it matters.
+- Made for current versions of Chrome, Edge, Firefox and Safari. Every change is tested with real calls in Chromium and Firefox.
 
 ## Documentation
 
-| Guide | Description |
-| :--- | :--- |
-| [Self-hosting](docs/SELF_HOSTING.md) | Docker and production installation |
-| [Configuration](docs/CONFIGURATION.md) | All settings and defaults |
-| [Privacy](docs/PRIVACY.md) | Data flows and retention |
-| [Security model](docs/SECURITY_MODEL.md) | Threat model and residual limits |
-| [Integration API](docs/INTEGRATION-API.md) | Signed server-to-server management API |
-| [Testing](docs/TESTING.md) | Automated tests and live acceptance checks |
-| [Release checklist](docs/RELEASE.md) | Preparing a release |
-
-<br>
+[Configuration](docs/CONFIGURATION.md) · [Deployment](docs/DEPLOYMENT.md) · [Providers](docs/PROVIDERS.md) · [Bots and AI agents](docs/BOTS.md) · [Embedding](docs/EMBEDDING.md) · [Changelog](CHANGELOG.md)
 
 ## Contributing
 
-Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+`cargo run` starts a server, and no key is needed for it. [CONTRIBUTING.md](CONTRIBUTING.md) shows the way around. A translation of the interface is a good first step: it is [one file](web/src/locales/en.ts).
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE), which permits personal and commercial use, modification and redistribution. See [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for attribution and third-party licenses. Company and provider trademarks retain their own rights.
+[Apache 2.0](LICENSE), for private and commercial use. Built with [str0m](https://github.com/algesten/str0m), [axum](https://github.com/tokio-rs/axum), [rmcp](https://github.com/modelcontextprotocol/rust-sdk), [Svelte](https://svelte.dev) and [lottie-web](https://github.com/airbnb/lottie-web).
 
-<div align="center">
-<br>
-<sub>Made by <a href="https://github.com/emreocell">Emre Öcel</a> · <a href="https://emreocel.com">emreocel.com</a></sub>
-</div>
+The animated emoji are Google's [Noto Animated Emoji](https://googlefonts.github.io/noto-emoji-animation/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The people in the pictures do not exist, an image model made them.
+
+<p align="center">
+  <br>
+  <sub>Made by <a href="https://github.com/emreocell">Emre Öcel</a> · <a href="https://emreocel.com">emreocel.com</a></sub>
+</p>

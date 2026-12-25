@@ -1,0 +1,561 @@
+@import '@fontsource-variable/manrope/wght.css';
+@import './icons.css';
+
+/* Literal values */
+:root {
+  --paper-0: oklch(1 0 0);
+  --paper-1: oklch(0.982 0.003 262);
+  --paper-2: oklch(0.95 0.006 262);
+  --paper-3: oklch(0.89 0.01 262);
+  --coal-0: oklch(0.165 0.012 262);
+  --coal-1: oklch(0.21 0.014 262);
+  --coal-2: oklch(0.258 0.016 262);
+  --coal-3: oklch(0.318 0.018 262);
+  --coal-4: oklch(0.4 0.02 262);
+  --red: oklch(0.59 0.215 25);
+  --red-light: oklch(0.74 0.15 25);
+  --font-body: 'Manrope Variable', system-ui, sans-serif;
+}
+
+/* A theme is a strong color that carries white text, and a light one for dark surfaces.
+   Its gradient is in lib/themes.ts. */
+:root {
+  --accent: oklch(0.53 0.205 264);
+  --glow: oklch(0.8 0.108 252);
+}
+:root[data-theme='dusk'] {
+  --accent: oklch(0.52 0.2 293);
+  --glow: oklch(0.81 0.11 303);
+}
+:root[data-theme='forest'] {
+  --accent: oklch(0.49 0.095 168);
+  --glow: oklch(0.84 0.125 160);
+}
+:root[data-theme='ember'] {
+  --accent: oklch(0.53 0.165 36);
+  --glow: oklch(0.82 0.13 64);
+}
+:root[data-theme='rose'] {
+  --accent: oklch(0.53 0.2 5);
+  --glow: oklch(0.81 0.115 5);
+}
+:root[data-theme='graphite'] {
+  --accent: oklch(0.45 0.02 262);
+  --glow: oklch(0.88 0.012 262);
+}
+
+/* What the values mean. light-dark() resolves where a token is used, so the meeting can stay dark
+   by setting color-scheme on its own element. Cards, dialogs and menus bring these back on top of the gradient. */
+:root,
+.card,
+dialog,
+[popover] {
+  --bg: light-dark(var(--paper-1), var(--coal-0));
+  --surface: light-dark(var(--paper-0), var(--coal-1));
+  --raised: light-dark(var(--paper-0), var(--coal-2));
+  --fill: light-dark(var(--paper-2), var(--coal-2));
+  --fill-hover: light-dark(var(--paper-3), var(--coal-3));
+  --border: light-dark(var(--paper-3), var(--coal-3));
+  --border-strong: light-dark(oklch(0.62 0.015 262), oklch(0.58 0.018 262));
+  --text: light-dark(oklch(0.19 0.012 262), oklch(0.97 0.004 262));
+  --text-soft: light-dark(oklch(0.45 0.018 262), oklch(0.77 0.014 262));
+  --on-accent: oklch(1 0 0);
+  --on-glow: oklch(0.22 0.04 262);
+  --accent-text: light-dark(var(--accent), var(--glow));
+  --primary: var(--accent);
+  --on-primary: var(--on-accent);
+  --danger-text: light-dark(oklch(0.52 0.19 27), var(--red-light));
+}
+
+/* Frosted glass. It lets through as much of the gradient as text on it can stand, which
+   lib.test.ts checks for every theme. */
+.card,
+dialog,
+[popover] {
+  --pane: light-dark(oklch(1 0 0 / 0.78), oklch(0.18 0.014 262 / 0.74));
+  --rim: light-dark(oklch(1 0 0 / 0.7), oklch(1 0 0 / 0.16));
+  --surface: light-dark(oklch(1 0 0 / 0.62), oklch(1 0 0 / 0.07));
+  --fill: light-dark(oklch(0.3 0.05 262 / 0.09), oklch(1 0 0 / 0.1));
+  --fill-hover: light-dark(oklch(0.3 0.05 262 / 0.15), oklch(1 0 0 / 0.17));
+  --border: light-dark(oklch(0.3 0.05 262 / 0.16), oklch(1 0 0 / 0.14));
+  --border-strong: light-dark(oklch(0.3 0.04 262 / 0.5), oklch(1 0 0 / 0.42));
+  --text-soft: light-dark(oklch(0.37 0.025 262), oklch(0.86 0.012 262));
+  --accent-text: light-dark(color-mix(in oklab, var(--accent), black 14%), var(--glow));
+  border: 1px solid var(--rim);
+  background: var(--pane);
+  color: var(--text);
+  box-shadow:
+    inset 0 1px 0 light-dark(oklch(1 0 0 / 0.8), oklch(1 0 0 / 0.1)),
+    var(--shadow);
+  backdrop-filter: blur(28px) saturate(1.5);
+}
+/* What floats above other text has to hide it. */
+dialog,
+[popover] {
+  --pane: light-dark(oklch(0.99 0.004 262 / 0.9), oklch(0.21 0.015 262 / 0.86));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .card,
+  dialog,
+  [popover] {
+    --pane: light-dark(var(--paper-0), var(--coal-1));
+    backdrop-filter: none;
+  }
+}
+
+:root {
+  color-scheme: light dark;
+  --danger: var(--red);
+  --shadow: 0 1px 2px oklch(0.2 0.05 262 / 0.08), 0 16px 40px -8px oklch(0.2 0.05 262 / 0.22);
+  --radius-s: 0.75rem;
+  --radius: 1rem;
+  --radius-l: 1.5rem;
+  --round: 999px;
+  --quick: 140ms;
+
+  /* The mode someone picked, see lib/look.svelte.ts */
+  &:has(> head > meta[name='color-scheme'][content='dark']) {
+    color-scheme: dark;
+  }
+  &:has(> head > meta[name='color-scheme'][content='light']) {
+    color-scheme: light;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body,
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+figure,
+fieldset {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+fieldset {
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+html {
+  font-family: var(--font-body);
+  font-size: 100%;
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Scroll bars are a slim pill without arrows. Where they cannot be drawn, the standard thin ones
+   take our colors. */
+@supports selector(::-webkit-scrollbar) {
+  ::-webkit-scrollbar {
+    inline-size: 0.75rem;
+    block-size: 0.75rem;
+  }
+  ::-webkit-scrollbar-thumb {
+    border: 0.25rem solid transparent;
+    border-radius: 1rem;
+    background: oklch(0.6 0.02 262 / 0.75) content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: oklch(0.6 0.02 262);
+  }
+  ::-webkit-scrollbar-corner,
+  ::-webkit-resizer {
+    background: none;
+  }
+}
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: oklch(0.6 0.02 262 / 0.85) transparent;
+  }
+}
+
+#app {
+  display: contents;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 650;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+p {
+  text-wrap: pretty;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- Buttons ---- */
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-block-size: 2.75rem;
+  padding: 0.5rem 1.125rem;
+  border: 1px solid transparent;
+  border-radius: var(--round);
+  background: var(--fill);
+  font-weight: 560;
+  text-decoration: none;
+  white-space: nowrap;
+
+  &.primary {
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+  &.danger {
+    background: var(--danger);
+    color: white;
+  }
+  &.quiet {
+    background: transparent;
+  }
+  &.small {
+    min-block-size: 2.125rem;
+    padding: 0.25rem 0.875rem;
+    font-size: 0.9375rem;
+  }
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--round);
+  background: transparent;
+  color: var(--text-soft);
+}
+
+@media (hover: hover) {
+  .button:not(.primary, .danger, :disabled):hover,
+  .icon-button:hover {
+    background: var(--fill-hover);
+    color: var(--text);
+  }
+  .button.primary:not(:disabled):hover,
+  .button.danger:hover {
+    filter: brightness(1.08);
+  }
+}
+
+/* Fingers are less exact than a mouse. */
+@media (pointer: coarse) {
+  .button.small,
+  .icon-button {
+    min-block-size: 2.75rem;
+  }
+  .icon-button {
+    min-inline-size: 2.75rem;
+  }
+}
+
+/* Round buttons of a call. Red while the microphone or camera is off. */
+.round {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 3rem;
+  block-size: 3rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--round);
+  background: oklch(1 0 0 / 0.11);
+  color: white;
+
+  &[aria-pressed='false']:not(.plain) {
+    background: var(--danger);
+  }
+  &.plain[aria-pressed='true'] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  &[aria-expanded='true'] {
+    background: oklch(1 0 0 / 0.24);
+  }
+  &.leave {
+    inline-size: 4rem;
+    background: var(--danger);
+  }
+  /* A host turned this off. Pressing it says so. */
+  &[aria-disabled='true'],
+  &[aria-disabled='true'][aria-pressed='false']:not(.plain) {
+    background: oklch(1 0 0 / 0.07);
+    color: oklch(1 0 0 / 0.45);
+    cursor: default;
+  }
+}
+@media (hover: hover) {
+  .round:hover {
+    box-shadow: inset 0 0 0 99px oklch(1 0 0 / 0.1);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .round {
+    transition:
+      background-color var(--quick),
+      box-shadow var(--quick),
+      scale var(--quick);
+  }
+  .round:active {
+    scale: 0.92;
+  }
+}
+
+/* Fingers need more room than a pointer, whatever size a component chose. */
+@media (pointer: coarse) {
+  .icon-button {
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+  }
+  .button.small,
+  .switch,
+  [popover] [role^='menuitem'] {
+    min-block-size: 2.75rem !important;
+  }
+}
+
+/* ---- Forms ---- */
+
+.field {
+  display: grid;
+  gap: 0.375rem;
+
+  > label,
+  > .label {
+    font-weight: 560;
+    font-size: 0.9375rem;
+  }
+  > .hint {
+    color: var(--text-soft);
+    font-size: 0.875rem;
+  }
+}
+
+.input {
+  inline-size: 100%;
+  min-block-size: 2.875rem;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
+  background: var(--surface);
+  color: var(--text);
+
+  &::placeholder {
+    color: var(--text-soft);
+    opacity: 1;
+  }
+  &:focus-visible {
+    outline-offset: 0;
+  }
+  &[aria-invalid='true'] {
+    border-color: var(--danger-text);
+  }
+  /* The browser paints filled-in fields in its own colors. Nothing but this delay stops it. */
+  &:autofill {
+    -webkit-text-fill-color: var(--text);
+    transition: background-color 0s 100000s;
+  }
+  &::-ms-reveal,
+  &::-ms-clear {
+    display: none;
+  }
+}
+
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-block-size: 2.5rem;
+  cursor: pointer;
+
+  @media (pointer: coarse) {
+    min-block-size: 2.75rem;
+  }
+
+  input {
+    appearance: none;
+    position: relative;
+    flex: none;
+    inline-size: 2.75rem;
+    block-size: 1.625rem;
+    margin: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--round);
+    background: var(--fill);
+    cursor: pointer;
+
+    &::before {
+      content: '';
+      position: absolute;
+      inset-block: 0.1875rem;
+      inset-inline-start: 0.1875rem;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: var(--text-soft);
+    }
+    &:checked {
+      background: var(--accent);
+      border-color: var(--accent-text);
+    }
+    &:checked::before {
+      background: var(--on-accent);
+      translate: 1.125rem;
+    }
+    &:dir(rtl):checked::before {
+      translate: -1.125rem;
+    }
+  }
+}
+
+.error {
+  color: var(--danger-text);
+  font-size: 0.9375rem;
+}
+
+/* ---- Dialogs ---- */
+
+dialog.sheet {
+  inline-size: min(34rem, 100% - 2rem);
+  max-block-size: min(46rem, 100dvb - 2rem);
+  padding: 0;
+  border-radius: var(--radius-l);
+  overflow: hidden;
+
+  &[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  &:modal {
+    overscroll-behavior: contain;
+  }
+  &::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+    background: oklch(0.12 0.02 262 / 0.5);
+    backdrop-filter: blur(6px);
+  }
+  > header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.125rem 1rem 0.75rem 1.5rem;
+  }
+  > .body {
+    display: grid;
+    gap: 1.25rem;
+    padding: 0.25rem 1.5rem 1.5rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  h2 {
+    font-size: 1.375rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .button,
+  .icon-button,
+  .switch input,
+  .switch input::before {
+    transition:
+      background-color var(--quick),
+      color var(--quick),
+      filter var(--quick),
+      scale var(--quick),
+      translate var(--quick);
+  }
+  .button:active:not(:disabled),
+  .icon-button:active {
+    scale: 0.95;
+  }
+  dialog.sheet[open] {
+    animation: rise 260ms cubic-bezier(0.2, 0.9, 0.3, 1.1);
+  }
+  dialog.sheet[open]::backdrop {
+    animation: appear 200ms;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 0.75rem;
+    scale: 0.98;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}

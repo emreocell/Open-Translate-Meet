@@ -1,0 +1,1917 @@
+//! A meeting. One task owns everything in it, so nothing here needs a lock.
+
+pub mod log;
+pub mod look;
+mod moderation;
+mod peer;
+pub mod protocol;
+mod turn;
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use axum::extract::ws::Utf8Bytes;
+use str0m::Event;
+use str0m::media::MediaData;
+use tokio::sync::{mpsc, oneshot};
+
+use crate::audio::{FRAME_TICKS, Gate, SpeechDecoder, SpeechGate, VoiceIn, spawn_voice};
+use crate::net::{MediaNet, Packet};
+use crate::say::Stop;
+use crate::text::TextEngine;
+use crate::translate::{self, Engine, Input, State, Target};
+use crate::voice::Voices;
+use log::{Entry, Log};
+pub use moderation::BlockedDevice;
+use peer::{Frame, LAYERS, Peer};
+pub use protocol::PeerId;
+use protocol::*;
+use turn::Turn;
+
+const MAX_LINES: usize = 1000;
+const MAX_CHAT: usize = 500;
+const MAX_CHAT_CHARS: usize = 4000;
+/// A dropped connection keeps its seat this long.
+const AWAY: Duration = Duration::from_secs(20);
+/// An empty room forgets its chat and transcript after this.
+const EMPTY: Duration = Duration::from_secs(60);
+/// Chat is translated on the owner's account, so nobody gets to flood it.
+const CHAT_WINDOW: Duration = Duration::from_secs(20);
+const CHAT_PER_WINDOW: u32 = 20;
+const NOTES_PAUSE: Duration = Duration::from_secs(10);
+const LINE_PAUSE: Duration = Duration::from_millis(2600);
+/// Speech kept from before the gate opened, so first syllables are not lost. In 20 ms frames.
+const PREROLL: usize = 25;
+/// A line stays open while its speaker does, but noise in the room must not keep it open forever.
+const LINE_LONGEST_PAUSE: Duration = Duration::from_secs(8);
+/// Packets that were on their way when someone muted hold the end of their last word.
+const LAST_PACKETS: Duration = Duration::from_millis(250);
+/// How long a translation may still belong to a line that is over
+const LAG: Duration = Duration::from_secs(10);
+
+pub struct Context {
+    pub net: Arc<MediaNet>,
+    pub speech: Engine,
+    pub text: TextEngine,
+    /// Speaks for agents that only write
+    pub voices: Voices,
+    pub max_participants: usize,
+}
+
+/// Settings that outlive the meeting.
+#[derive(Clone)]
+pub struct Rules {
+    pub id: String,
+    pub name: String,
+    pub created_at: u64,
+    pub locked: bool,
+    pub lobby: bool,
+    pub allowed: Allowed,
+    pub blocked: Vec<BlockedDevice>,
+}
+
+/// What the room asks its owner to do.
+pub trait Keeper: Send + Sync {
+    fn is_host(&self, key: &str) -> bool;
+    fn password_ok(&self, password: Option<&str>) -> bool;
+    fn has_password(&self) -> bool;
+    fn save(&self, rules: &Rules);
+    fn set_password(&self, password: Option<&str>);
+    fn new_agent_key(&self) -> String;
+    /// Makes every key for an AI useless
+    fn forget_agent_keys(&self);
+    fn ended(&self);
+}
+
+pub type Outbox = mpsc::Sender<Utf8Bytes>;
+
+pub struct Heard {
+    pub speaker: PeerId,
+    pub pcm: Arc<[i16]>,
+}
+
+pub enum Control {
+    Join {
+        hello: Hello,
+        out: Outbox,
+        reply: oneshot::Sender<(PeerId, u32)>,
+    },
+    Client {
+        id: PeerId,
+        seat: u32,
+        message: ClientMessage,
+    },
+    Gone {
+        id: PeerId,
+        seat: u32,
+    },
+    JoinAgent {
+        name: String,
+        lang: String,
+        hears: Option<mpsc::Sender<Heard>>,
+        stop: mpsc::UnboundedSender<Stop>,
+        reply: oneshot::Sender<Result<PeerId, Refusal>>,
+    },
+    /// Which text it reads aloud from now on, or that it is done
+    AgentSpeaks {
+        id: PeerId,
+        what: Option<(u64, String)>,
+    },
+    AgentVoice {
+        id: PeerId,
+        frame: Arc<[u8]>,
+    },
+    AgentChat {
+        id: PeerId,
+        text: String,
+    },
+    /// It could not be spoken, so people read it. Tells whether they do
+    AgentWrites {
+        id: PeerId,
+        text: String,
+        reply: oneshot::Sender<bool>,
+    },
+    AgentHand {
+        id: PeerId,
+        up: bool,
+    },
+    AgentLook {
+        agent: PeerId,
+        who: Option<PeerId>,
+        screen: bool,
+        reply: oneshot::Sender<look::Look>,
+    },
+    LeaveAgent {
+        id: PeerId,
+    },
+    Speech {
+        speaker: PeerId,
+        target: Target,
+        event: translate::Event,
+    },
+    SpeechVoice {
+        speaker: PeerId,
+        lang: String,
+        frame: Arc<[u8]>,
+    },
+    ChatTranslated {
+        id: u64,
+        lang: String,
+        text: String,
+    },
+    Notes {
+        to: PeerId,
+        result: Result<String, String>,
+    },
+    People {
+        reply: oneshot::Sender<Vec<Person>>,
+    },
+}
+
+/// A cheap reference to a running room.
+#[derive(Clone)]
+pub struct Handle {
+    pub control: mpsc::UnboundedSender<Control>,
+    pub log: Arc<Log>,
+}
+
+struct Seat {
+    out: Outbox,
+    peer: Option<Box<Peer>>,
+    /// Changes with every connection, so messages from an old one can be told apart
+    number: u32,
+    resume: String,
+    away: Option<Instant>,
+    waiting: bool,
+    want: HashMap<PeerId, Quality>,
+}
+
+enum Link {
+    Browser(Box<Seat>),
+    Agent {
+        hears: Option<mpsc::Sender<Heard>>,
+        stop: mpsc::UnboundedSender<Stop>,
+        /// Number and words of the text it reads aloud now
+        saying: Option<(u64, String)>,
+    },
+}
+
+struct Member {
+    id: PeerId,
+    name: String,
+    role: Role,
+    lang: &'static str,
+    spoken: &'static str,
+    interpret: bool,
+    captions: bool,
+    mic: bool,
+    camera: bool,
+    screen: bool,
+    recording: bool,
+    /// When this person muted, while their last packets are still arriving
+    muted: Option<Instant>,
+    hand: Option<u64>,
+    /// A host silenced this AI
+    silenced: bool,
+    /// A host muted this person, and their browser has not turned the microphone on since
+    held: bool,
+    /// What this guest may use although guests may not
+    granted: Vec<Power>,
+    /// Hash of the browser's name for itself
+    device: Option<String>,
+    weak: bool,
+    link: Link,
+    speech: Speech,
+    layers: [Option<Instant>; 3],
+    simulcast: bool,
+    talking: Option<Instant>,
+    voice_clock: VoiceClock,
+    /// Chat messages in the current window
+    wrote: (Instant, u32),
+}
+
+/// Everything about translating one speaker.
+struct Speech {
+    gate: SpeechGate,
+    decoder: Option<SpeechDecoder>,
+    preroll: VecDeque<Arc<[i16]>>,
+    targets: Vec<Target>,
+    sessions: BTreeMap<Target, Session>,
+    /// The session whose transcript of the original words is used
+    scribe: Option<Target>,
+    /// Language the model heard, which can differ from the one the speaker chose
+    heard: Option<String>,
+    line: Option<u64>,
+    touched: Instant,
+    /// The line that was closed last, and when
+    closed: Option<(u64, Instant)>,
+    /// What agents get to know. They do not wait for the line
+    turn: Turn,
+}
+
+struct Session {
+    input: mpsc::Sender<Input>,
+    voice: Option<mpsc::UnboundedSender<VoiceIn>>,
+    state: State,
+    clock: VoiceClock,
+}
+
+/// RTP timestamps for audio made here. They follow the wall clock between phrases.
+#[derive(Default)]
+struct VoiceClock {
+    last: Option<(u64, Instant)>,
+}
+
+impl VoiceClock {
+    /// Returns the timestamp and whether this frame follows a silence.
+    fn next(&mut self, now: Instant) -> (u64, bool) {
+        let (ticks, start) = match self.last {
+            None => (0, true),
+            Some((last, at)) => {
+                let gap = now.saturating_duration_since(at);
+                if gap > Duration::from_millis(200) {
+                    (last + (gap.as_millis() as u64 * 48).max(FRAME_TICKS), true)
+                } else {
+                    (last + FRAME_TICKS, false)
+                }
+            }
+        };
+        self.last = Some((ticks, now));
+        (ticks, start)
+    }
+}
+
+impl Member {
+    fn seated(&self) -> bool {
+        !matches!(&self.link, Link::Browser(seat) if seat.waiting)
+    }
+
+    fn seat(&mut self) -> Option<&mut Seat> {
+        match &mut self.link {
+            Link::Browser(seat) => Some(seat),
+            Link::Agent { .. } => None,
+        }
+    }
+
+    fn peer(&mut self) -> Option<&mut Peer> {
+        self.seat()?.peer.as_deref_mut()
+    }
+
+    fn person(&self, allowed: &Allowed) -> Person {
+        Person {
+            id: self.id,
+            name: self.name.clone(),
+            role: self.role,
+            lang: self.lang.into(),
+            spoken: self.spoken.into(),
+            mic: self.mic,
+            camera: self.camera,
+            screen: self.screen,
+            recording: self.recording,
+            hand: self.hand.is_some(),
+            hand_at: self.hand,
+            silenced: self.silenced,
+            weak: self.weak,
+            may: self.may_all(allowed),
+            away: matches!(&self.link, Link::Browser(s) if s.away.is_some()),
+        }
+    }
+
+    fn raise(&mut self, up: bool) {
+        self.hand = up.then(|| self.hand.unwrap_or_else(now_ms));
+    }
+
+    fn needs_interpreter(&self, speaker: &Member) -> bool {
+        self.id != speaker.id
+            && self.interpret
+            && matches!(self.link, Link::Browser(_))
+            && !same_language(self.lang, speaker.spoken)
+    }
+}
+
+pub struct Room {
+    ctx: Arc<Context>,
+    keeper: Arc<dyn Keeper>,
+    rules: Rules,
+    control: mpsc::UnboundedSender<Control>,
+    packets: mpsc::Sender<Packet>,
+    members: Vec<Member>,
+    next_peer: u32,
+    next_seat: u32,
+    next_id: u64,
+    lines: VecDeque<Line>,
+    chat: VecDeque<Chat>,
+    log: Arc<Log>,
+    speaking: Vec<PeerId>,
+    empty_since: Option<Instant>,
+    /// The picture a host put in front for everybody
+    spotlight: Option<Spot>,
+    /// Devices of co-hosts, for as long as the meeting runs
+    cohosts: Vec<String>,
+    /// Whether somebody is here who can open the door
+    attended: bool,
+    notes_at: Option<Instant>,
+    looks: look::Looks,
+    /// Failed passwords, and since when they are counted
+    tries: (u32, Instant),
+    closing: bool,
+}
+
+impl Room {
+    pub fn spawn(ctx: Arc<Context>, keeper: Arc<dyn Keeper>, rules: Rules) -> Handle {
+        let (control, control_rx) = mpsc::unbounded_channel();
+        // About a second of video for a mid-size room.
+        let (packets, packets_rx) = mpsc::channel(4096);
+        let log = Arc::new(Log::default());
+        let handle = Handle {
+            control: control.clone(),
+            log: log.clone(),
+        };
+        let room = Room {
+            ctx,
+            keeper,
+            rules,
+            control,
+            packets,
+            members: Vec::new(),
+            next_peer: 1,
+            next_seat: 1,
+            next_id: 1,
+            lines: VecDeque::new(),
+            chat: VecDeque::new(),
+            log,
+            speaking: Vec::new(),
+            empty_since: Some(Instant::now()),
+            spotlight: None,
+            cohosts: vec![],
+            attended: false,
+            notes_at: None,
+            looks: look::Looks::default(),
+            tries: (0, Instant::now()),
+            closing: false,
+        };
+        tokio::spawn(room.run(control_rx, packets_rx));
+        handle
+    }
+
+    async fn run(
+        mut self,
+        mut control: mpsc::UnboundedReceiver<Control>,
+        mut packets: mpsc::Receiver<Packet>,
+    ) {
+        let mut tick = tokio::time::interval(Duration::from_millis(200));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut ticks = 0u32;
+        while !self.closing {
+            let deadline = self.drive().min(self.turns());
+            tokio::select! {
+                biased;
+                Some(message) = control.recv() => self.control(message),
+                Some(packet) = packets.recv() => {
+                    if let Some(peer) = self.member(packet.peer).and_then(Member::peer) {
+                        peer.receive(&packet);
+                    }
+                }
+                _ = tick.tick() => {
+                    ticks = ticks.wrapping_add(1);
+                    self.tick(ticks.is_multiple_of(3));
+                }
+                _ = tokio::time::sleep_until(deadline.into()) => {}
+            }
+        }
+        self.keeper.ended();
+        self.log.close();
+    }
+
+    /// Lets every connection do its work, and passes on what comes out, until all are quiet.
+    fn drive(&mut self) -> Instant {
+        let mut events = Vec::new();
+        loop {
+            let now = Instant::now();
+            let mut batch = Vec::new();
+            for member in &mut self.members {
+                let id = member.id;
+                if let Some(peer) = member.peer() {
+                    peer.drive(now, &mut events);
+                    batch.extend(events.drain(..).map(|e| (id, e)));
+                }
+            }
+            if batch.is_empty() {
+                break;
+            }
+            for (id, event) in batch {
+                self.media_event(id, event);
+            }
+        }
+        let far = Instant::now() + Duration::from_millis(200);
+        self.members
+            .iter_mut()
+            .filter_map(|m| m.peer().map(|p| p.deadline()))
+            .fold(far, Instant::min)
+    }
+
+    fn member(&mut self, id: PeerId) -> Option<&mut Member> {
+        self.members.iter_mut().find(|m| m.id == id)
+    }
+
+    fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    // ---- Sending -------------------------------------------------------------------------
+
+    fn send(&mut self, id: PeerId, message: &ServerMessage) {
+        let text = encode(message);
+        if let Some(seat) = self.member(id).and_then(Member::seat) {
+            push(seat, text);
+        }
+    }
+
+    fn broadcast(&mut self, message: &ServerMessage) {
+        let text = encode(message);
+        for member in self.members.iter_mut().filter(|m| m.seated()) {
+            if let Some(seat) = member.seat() {
+                push(seat, text.clone());
+            }
+        }
+    }
+
+    fn announce(&mut self, id: PeerId) {
+        if let Some(person) = self
+            .members
+            .iter()
+            .find(|m| m.id == id && m.seated())
+            .map(|m| m.person(&self.rules.allowed))
+        {
+            self.broadcast(&ServerMessage::Person(person));
+        }
+    }
+
+    fn info(&self) -> RoomInfo {
+        RoomInfo {
+            id: self.rules.id.clone(),
+            name: self.rules.name.clone(),
+            locked: self.rules.locked,
+            lobby: self.rules.lobby,
+            has_password: self.keeper.has_password(),
+            allowed: self.rules.allowed,
+            spotlight: self.spotlight,
+            created_at: self.rules.created_at,
+        }
+    }
+
+    // ---- Coming and going ------------------------------------------------------------------
+
+    fn control(&mut self, message: Control) {
+        match message {
+            Control::Join { hello, out, reply } => {
+                let seat = self.join(hello, out);
+                let _ = reply.send(seat);
+            }
+            Control::Client { id, seat, message } => {
+                let current = self
+                    .member(id)
+                    .and_then(Member::seat)
+                    .is_some_and(|s| s.number == seat);
+                if current {
+                    self.client(id, message);
+                }
+            }
+            Control::Gone { id, seat } => {
+                let Some(current) = self.member(id).and_then(Member::seat) else {
+                    return;
+                };
+                if current.number != seat {
+                    return;
+                }
+                if current.waiting {
+                    self.remove(id);
+                } else {
+                    current.away = Some(Instant::now());
+                    current.peer = None;
+                    self.changed(id);
+                }
+            }
+            Control::JoinAgent {
+                name,
+                lang,
+                hears,
+                stop,
+                reply,
+            } => {
+                let result = self.join_agent(name, &lang, hears, stop);
+                let _ = reply.send(result);
+            }
+            Control::AgentSpeaks { id, what } => self.agent_speaks(id, what),
+            Control::AgentVoice { id, frame } => {
+                let now = Instant::now();
+                let Some(member) = self.member(id) else {
+                    return;
+                };
+                let (ticks, talkspurt) = member.voice_clock.next(now);
+                self.audio(id, Track::Mic, &frame, ticks, now, true, talkspurt);
+            }
+            Control::AgentChat { id, text } => drop(self.say(id, text)),
+            Control::AgentWrites { id, text, reply } => drop(reply.send(self.say(id, text))),
+            Control::AgentHand { id, up } => {
+                if let Some(member) = self.member(id) {
+                    member.raise(up);
+                    self.announce(id);
+                }
+            }
+            Control::AgentLook {
+                agent,
+                who,
+                screen,
+                reply,
+            } => self.ask_look(agent, who, screen, reply),
+            Control::LeaveAgent { id } => self.remove(id),
+            Control::Speech {
+                speaker,
+                target,
+                event,
+            } => self.speech(speaker, target, event),
+            Control::SpeechVoice {
+                speaker,
+                lang,
+                frame,
+            } => {
+                self.interpreted(speaker, lang, frame);
+            }
+            Control::ChatTranslated { id, lang, text } => {
+                let Some(chat) = self.chat.iter_mut().find(|c| c.id == id) else {
+                    return;
+                };
+                chat.translations.insert(lang, text);
+                let chat = chat.clone();
+                self.broadcast(&ServerMessage::Chat(chat));
+            }
+            Control::Notes { to, result } => {
+                let (text, error) = match result {
+                    Ok(text) => (Some(text), None),
+                    Err(error) => (None, Some(error)),
+                };
+                self.send(to, &ServerMessage::Notes { text, error });
+            }
+            Control::People { reply } => {
+                let people = self
+                    .members
+                    .iter()
+                    .filter(|m| m.seated())
+                    .map(|m| m.person(&self.rules.allowed))
+                    .collect();
+                let _ = reply.send(people);
+            }
+        }
+    }
+
+    fn join(&mut self, hello: Hello, out: Outbox) -> (PeerId, u32) {
+        self.next_seat += 1;
+        let number = self.next_seat;
+        if let Some(token) = hello.resume.as_deref()
+            && let Some(member) = self.members.iter_mut().find(
+                |m| matches!(&m.link, Link::Browser(s) if crate::same_secret(&s.resume, token)),
+            )
+        {
+            let id = member.id;
+            let seat = member.seat().expect("only browsers can resume");
+            let _ = seat.out.try_send(encode(&ServerMessage::Removed {
+                reason: Refusal::Elsewhere,
+            }));
+            seat.out = out;
+            seat.number = number;
+            seat.away = None;
+            seat.peer = None;
+            if !seat.waiting {
+                self.welcome(id);
+            } else {
+                self.send_waiting(id);
+            }
+            return (id, number);
+        }
+
+        let id = PeerId(self.next_peer);
+        self.next_peer += 1;
+        let host = hello
+            .host_key
+            .as_deref()
+            .is_some_and(|k| self.keeper.is_host(k));
+        let device = moderation::device_hash(&self.rules.id, hello.device.as_deref());
+        let refusal = self.refusal(&hello, host, device.as_deref());
+        if let Some(reason) = refusal {
+            let _ = out.try_send(encode(&ServerMessage::Refused { reason }));
+            return (id, number);
+        }
+        let lang = language(&hello.lang).expect("checked in refusal()");
+        let spoken = hello.spoken.as_deref().and_then(language).unwrap_or(lang);
+        let cohost = !host && device.as_ref().is_some_and(|d| self.cohosts.contains(d));
+        // Whoever hides which device they use is let in by a person once somebody is blocked.
+        let hidden = device.is_none() && !self.rules.blocked.is_empty();
+        let waiting = (self.rules.lobby || hidden) && !host && !cohost;
+        let member = Member {
+            id,
+            name: clean(&hello.name, 60),
+            role: match (host, cohost) {
+                (true, _) => Role::Host,
+                (_, true) => Role::Cohost,
+                _ => Role::Guest,
+            },
+            lang,
+            spoken,
+            interpret: hello.interpret,
+            captions: hello.captions,
+            mic: false,
+            camera: false,
+            screen: false,
+            recording: false,
+            muted: None,
+            hand: None,
+            silenced: false,
+            held: false,
+            granted: vec![],
+            device,
+            weak: false,
+            link: Link::Browser(Box::new(Seat {
+                out,
+                peer: None,
+                number,
+                resume: crate::secret(24),
+                away: None,
+                waiting,
+                want: HashMap::new(),
+            })),
+            speech: Speech::new(),
+            layers: [None; 3],
+            simulcast: false,
+            talking: None,
+            voice_clock: VoiceClock::default(),
+            wrote: (Instant::now(), 0),
+        };
+        self.members.push(member);
+        self.empty_since = None;
+        if waiting {
+            self.send_waiting(id);
+            self.knocking();
+        } else {
+            self.enter(id);
+        }
+        (id, number)
+    }
+
+    fn refusal(&mut self, hello: &Hello, host: bool, device: Option<&str>) -> Option<Refusal> {
+        if language(&hello.lang).is_none() || clean(&hello.name, 60).is_empty() {
+            return Some(Refusal::Invalid);
+        }
+        if self.members.len() >= self.ctx.max_participants {
+            return Some(Refusal::Full);
+        }
+        if host {
+            return None;
+        }
+        if self.is_blocked(device) {
+            return Some(Refusal::Blocked);
+        }
+        if self.rules.locked {
+            return Some(Refusal::Locked);
+        }
+        if self.tries.1.elapsed() > Duration::from_secs(60) {
+            self.tries = (0, Instant::now());
+        }
+        if self.tries.0 >= 20 {
+            return Some(Refusal::TooManyTries);
+        }
+        if !self.keeper.password_ok(hello.password.as_deref()) {
+            if hello.password.is_some() {
+                self.tries.0 += 1;
+            }
+            return Some(Refusal::Password);
+        }
+        None
+    }
+
+    fn join_agent(
+        &mut self,
+        name: String,
+        lang: &str,
+        hears: Option<mpsc::Sender<Heard>>,
+        stop: mpsc::UnboundedSender<Stop>,
+    ) -> Result<PeerId, Refusal> {
+        let name = clean(&name, 60);
+        let lang = language(lang).ok_or(Refusal::Invalid)?;
+        if name.is_empty() {
+            return Err(Refusal::Invalid);
+        }
+        if self.members.len() >= self.ctx.max_participants {
+            return Err(Refusal::Full);
+        }
+        let id = PeerId(self.next_peer);
+        self.next_peer += 1;
+        self.members.push(Member {
+            id,
+            name,
+            role: Role::Agent,
+            lang,
+            spoken: lang,
+            interpret: false,
+            captions: true,
+            mic: true,
+            camera: false,
+            screen: false,
+            recording: false,
+            muted: None,
+            hand: None,
+            silenced: false,
+            held: false,
+            granted: vec![],
+            device: None,
+            weak: false,
+            link: Link::Agent {
+                hears,
+                stop,
+                saying: None,
+            },
+            speech: Speech::new(),
+            layers: [None; 3],
+            simulcast: false,
+            talking: None,
+            voice_clock: VoiceClock::default(),
+            wrote: (Instant::now(), 0),
+        });
+        self.empty_since = None;
+        self.enter(id);
+        Ok(id)
+    }
+
+    /// Someone takes their seat, right away or after the host let them in.
+    fn enter(&mut self, id: PeerId) {
+        self.welcome(id);
+        if let Some(person) = self
+            .members
+            .iter()
+            .find(|m| m.id == id)
+            .map(|m| m.person(&self.rules.allowed))
+        {
+            self.log.push(Entry::Joined {
+                id,
+                name: person.name,
+            });
+        }
+    }
+
+    fn welcome(&mut self, id: PeerId) {
+        let is_host = self.member(id).is_some_and(|m| m.role.manages());
+        let (knocking, blocked) = if is_host {
+            (self.knocks(), self.blocked_list())
+        } else {
+            (vec![], vec![])
+        };
+        let resume = self
+            .member(id)
+            .and_then(Member::seat)
+            .map(|s| s.resume.clone());
+        if let Some(resume) = resume {
+            let speech = &self.ctx.speech;
+            let message = ServerMessage::Welcome {
+                id,
+                resume,
+                room: self.info(),
+                people: self
+                    .members
+                    .iter()
+                    .filter(|m| m.seated())
+                    .map(|m| m.person(&self.rules.allowed))
+                    .collect(),
+                lines: self.lines.iter().rev().take(200).rev().cloned().collect(),
+                chat: self.chat.iter().cloned().collect(),
+                features: Features {
+                    speech: speech.enabled(),
+                    transcripts: speech.transcribes(),
+                    text: self.ctx.text.enabled(),
+                },
+                knocking,
+                blocked,
+            };
+            let (peer, offer) = Peer::new(id, self.ctx.net.clone(), self.packets.clone());
+            if let Some(member) = self.member(id) {
+                member.layers = [None; 3];
+                if let Some(seat) = member.seat() {
+                    seat.peer = Some(Box::new(peer));
+                }
+            }
+            for other in self.members.iter_mut().filter(|m| m.id != id) {
+                if let Some(peer) = other.peer() {
+                    peer.restarted(id);
+                }
+            }
+            self.send(id, &message);
+            self.send(id, &offer);
+        }
+        self.changed(id);
+    }
+
+    fn knocks(&self) -> Vec<Knock> {
+        self.members
+            .iter()
+            .filter(|m| !m.seated())
+            .map(|m| Knock {
+                id: m.id,
+                name: m.name.clone(),
+            })
+            .collect()
+    }
+
+    fn knocking(&mut self) {
+        let message = ServerMessage::Knocking {
+            people: self.knocks(),
+        };
+        for host in self.managers() {
+            self.send(host, &message);
+        }
+    }
+
+    fn remove(&mut self, id: PeerId) {
+        let Some(index) = self.members.iter().position(|m| m.id == id) else {
+            return;
+        };
+        self.close_line(id);
+        self.hand_over(id);
+        let member = self.members.remove(index);
+        if member.seated() {
+            self.broadcast(&ServerMessage::Left { id });
+            self.log.push(Entry::Left {
+                id,
+                name: member.name.clone(),
+            });
+            self.check_spotlight();
+            self.refresh();
+        } else {
+            self.knocking();
+        }
+        if self.members.is_empty() {
+            self.empty_since = Some(Instant::now());
+        }
+    }
+
+    fn end(&mut self) {
+        self.broadcast(&ServerMessage::Removed {
+            reason: Refusal::Ended,
+        });
+        self.members.clear();
+        self.closing = true;
+    }
+
+    /// Something about a person changed that others can see or that affects routing.
+    fn changed(&mut self, id: PeerId) {
+        self.announce(id);
+        self.refresh();
+    }
+
+    /// Recomputes who needs which streams and translations.
+    fn refresh(&mut self) {
+        self.watch_door();
+        let engine = &self.ctx.speech;
+        let mut plans = Vec::new();
+        if engine.enabled() {
+            let lines_wanted = self
+                .members
+                .iter()
+                .any(|m| m.seated() && (m.captions || matches!(m.link, Link::Agent { .. })));
+            for speaker in self.members.iter().filter(|m| m.seated()) {
+                let mut targets: Vec<Target> = self
+                    .members
+                    .iter()
+                    .filter(|m| m.seated() && m.needs_interpreter(speaker))
+                    .map(|m| Target::Lang(m.lang.into()))
+                    .collect();
+                targets.sort();
+                targets.dedup();
+                if targets.is_empty() && lines_wanted && engine.transcribes() {
+                    targets.push(Target::Transcript);
+                }
+                plans.push((speaker.id, targets));
+            }
+        }
+        for (id, targets) in plans {
+            if let Some(member) = self.member(id) {
+                member.speech.sessions.retain(|t, _| targets.contains(t));
+                member.speech.targets = targets;
+            }
+        }
+
+        let ids: Vec<_> = self
+            .members
+            .iter()
+            .filter(|m| m.seated())
+            .map(|m| m.id)
+            .collect();
+        for id in ids {
+            self.sync(id);
+        }
+    }
+
+    fn sync(&mut self, id: PeerId) {
+        let Some(me) = self.members.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let Link::Browser(seat) = &me.link else {
+            return;
+        };
+        let mut wanted = Vec::new();
+        for other in self.members.iter().filter(|m| m.id != id && m.seated()) {
+            wanted.push((other.id, Track::Mic));
+            if other.camera && seat.want.get(&other.id) != Some(&Quality::Off) {
+                wanted.push((other.id, Track::Camera));
+            }
+            if other.screen {
+                wanted.push((other.id, Track::Screen));
+                wanted.push((other.id, Track::ScreenAudio));
+            }
+            if self.ctx.speech.enabled() && me.needs_interpreter(other) {
+                wanted.push((other.id, Track::Interpreter));
+            }
+        }
+        let Some(peer) = self.member(id).and_then(Member::peer) else {
+            return;
+        };
+        let messages = peer.sync(&wanted);
+        for message in messages {
+            self.send(id, &message);
+        }
+        self.allocate(id);
+    }
+
+    fn allocate(&mut self, id: PeerId) {
+        let now = Instant::now();
+        let alive: HashMap<PeerId, [bool; 3]> = self
+            .members
+            .iter()
+            .map(|m| {
+                let fresh =
+                    |t: Option<Instant>| t.is_some_and(|t| now - t < Duration::from_secs(2));
+                (m.id, m.layers.map(fresh))
+            })
+            .collect();
+        let Some(seat) = self.member(id).and_then(Member::seat) else {
+            return;
+        };
+        let Seat {
+            peer: Some(peer),
+            want,
+            ..
+        } = seat
+        else {
+            return;
+        };
+        peer.allocate(
+            |id| want.get(&id).copied().unwrap_or(Quality::Low),
+            |id| alive.get(&id).copied().unwrap_or_default(),
+        );
+        for ((source, track), layer) in peer.wanted_keyframes(now) {
+            self.keyframe(source, track, layer);
+        }
+    }
+
+    fn keyframe(&mut self, source: PeerId, track: Track, layer: usize) {
+        let Some(member) = self.member(source) else {
+            return;
+        };
+        let simulcast = member.simulcast && track == Track::Camera;
+        if let Some(peer) = member.peer() {
+            peer.request_keyframe(track, layer, simulcast);
+        }
+    }
+
+    // ---- Messages from the app ---------------------------------------------------------------
+
+    fn client(&mut self, id: PeerId, message: ClientMessage) {
+        let allowed = self.rules.allowed;
+        let Some(member) = self.member(id) else {
+            return;
+        };
+        let seated = member.seated();
+        let host = member.role.manages();
+        let owner = member.role == Role::Host;
+        match message {
+            ClientMessage::Ping => self.send(id, &ServerMessage::Pong),
+            ClientMessage::Leave => self.remove(id),
+            _ if !seated => {}
+            ClientMessage::Join(_) => {}
+            ClientMessage::Answer { sdp } => {
+                let Some(peer) = member.peer() else { return };
+                match peer.answer(&sdp) {
+                    Ok(()) => self.sync(id),
+                    Err(e) => tracing::warn!("answer from {id:?} was refused: {e}"),
+                }
+            }
+            ClientMessage::Candidate { candidate } => {
+                if let Some(peer) = member.peer() {
+                    peer.candidate(&candidate);
+                }
+            }
+            ClientMessage::Media {
+                mic,
+                camera,
+                screen,
+                recording,
+            } => {
+                let may = member.may_all(&allowed);
+                let refused: Vec<_> = [
+                    (mic && !may.mic, Power::Mic),
+                    (camera && !may.camera, Power::Camera),
+                    (screen && !may.screen, Power::Screen),
+                ]
+                .into_iter()
+                .filter_map(|(no, what)| no.then_some(what))
+                .collect();
+                let (mic, camera, screen) =
+                    (mic && may.mic, camera && may.camera, screen && may.screen);
+                if mic {
+                    member.held = false;
+                    member.muted = None;
+                } else if member.mic {
+                    member.muted = Some(Instant::now());
+                }
+                (member.mic, member.camera, member.screen) = (mic, camera, screen);
+                member.recording = recording && host;
+                if !camera {
+                    member.layers = [None; 3];
+                }
+                self.changed(id);
+                self.check_spotlight();
+                for what in refused {
+                    self.send(
+                        id,
+                        &ServerMessage::Stopped {
+                            what,
+                            by: String::new(),
+                        },
+                    );
+                }
+            }
+            ClientMessage::Language {
+                lang,
+                spoken,
+                interpret,
+            } => {
+                let Some(lang) = language(&lang) else { return };
+                member.lang = lang;
+                member.spoken = spoken.as_deref().and_then(language).unwrap_or(lang);
+                member.interpret = interpret;
+                member.speech.heard = None;
+                self.changed(id);
+            }
+            ClientMessage::Captions { on } => {
+                member.captions = on;
+                self.refresh();
+            }
+            ClientMessage::View { want } => {
+                if let Some(seat) = member.seat() {
+                    seat.want = want.into_iter().take(200).collect();
+                    self.sync(id);
+                }
+            }
+            ClientMessage::Chat { text } => {
+                if member.may(Power::Chat, &allowed) {
+                    self.say(id, text);
+                }
+            }
+            ClientMessage::React { emoji } => {
+                let emoji: String = emoji.chars().take(8).collect();
+                self.broadcast(&ServerMessage::Reaction { id, emoji });
+            }
+            ClientMessage::Hand { up } => {
+                member.raise(up);
+                self.announce(id);
+            }
+            ClientMessage::Rename { name } => {
+                let name = clean(&name, 60);
+                if !name.is_empty() {
+                    member.name = name;
+                    self.announce(id);
+                }
+            }
+            ClientMessage::Notes => self.notes(id),
+            // Saying the same again is not worth a message to everybody.
+            ClientMessage::Weak { on } => {
+                if std::mem::replace(&mut member.weak, on) != on {
+                    self.announce(id);
+                }
+            }
+            ClientMessage::Looked { token, image } => self.looked(id, token, image),
+            ClientMessage::DeleteChat { id: chat } => self.delete_chat(id, chat),
+            _ if !host => {}
+            ClientMessage::AgentKey => {
+                let key = self.keeper.new_agent_key();
+                self.send(id, &ServerMessage::AgentKey { key: Some(key) });
+            }
+            ClientMessage::Admit { id: guest, ok } => {
+                let Some(seat) = self.member(guest).and_then(Member::seat) else {
+                    return;
+                };
+                if !seat.waiting {
+                    return;
+                }
+                if ok {
+                    seat.waiting = false;
+                    self.enter(guest);
+                    self.knocking();
+                } else {
+                    self.send(
+                        guest,
+                        &ServerMessage::Refused {
+                            reason: Refusal::Denied,
+                        },
+                    );
+                    self.remove(guest);
+                }
+            }
+            // Co-hosts help while the host is there. Ending the meeting stays with the host.
+            ClientMessage::End if owner => self.end(),
+            message => self.moderate(id, message),
+        }
+    }
+
+    /// Returns whether people can read it.
+    fn say(&mut self, id: PeerId, text: String) -> bool {
+        let text: String = text.trim().chars().take(MAX_CHAT_CHARS).collect();
+        let chat_id = self.id();
+        let Some(member) = self.member(id).filter(|_| !text.is_empty()) else {
+            return false;
+        };
+        if member.wrote.0.elapsed() > CHAT_WINDOW {
+            member.wrote = (Instant::now(), 0);
+        }
+        member.wrote.1 += 1;
+        if member.wrote.1 > CHAT_PER_WINDOW {
+            return false;
+        }
+        let chat = Chat {
+            id: chat_id,
+            from: id,
+            name: member.name.clone(),
+            at: now_ms(),
+            text,
+            lang: member.spoken.into(),
+            translations: BTreeMap::new(),
+        };
+        self.broadcast(&ServerMessage::Chat(chat.clone()));
+        self.log.push(Entry::Chat {
+            from: id,
+            name: chat.name.clone(),
+            text: chat.text.clone(),
+        });
+        if self.ctx.text.enabled() {
+            let mut langs: Vec<&'static str> = self
+                .members
+                .iter()
+                .filter(|m| m.seated() && matches!(m.link, Link::Browser(_)))
+                .map(|m| m.lang)
+                .filter(|l| !same_language(l, &chat.lang))
+                .collect();
+            langs.sort();
+            langs.dedup();
+            for lang in langs {
+                let (ctx, control, text) =
+                    (self.ctx.clone(), self.control.clone(), chat.text.clone());
+                tokio::spawn(async move {
+                    match ctx.text.translate(&text, lang).await {
+                        Ok(text) => {
+                            let lang = lang.to_string();
+                            let _ = control.send(Control::ChatTranslated {
+                                id: chat_id,
+                                lang,
+                                text,
+                            });
+                        }
+                        Err(e) => tracing::warn!("chat translation: {e:#}"),
+                    }
+                });
+            }
+        }
+        self.chat.push_back(chat);
+        if self.chat.len() > MAX_CHAT {
+            self.chat.pop_front();
+        }
+        true
+    }
+
+    fn notes(&mut self, id: PeerId) {
+        let Some(lang) = self.member(id).map(|m| m.lang) else {
+            return;
+        };
+        if self.notes_at.is_some_and(|t| t.elapsed() < NOTES_PAUSE) {
+            let (text, error) = (None, Some("busy".to_string()));
+            return self.send(id, &ServerMessage::Notes { text, error });
+        }
+        self.notes_at = Some(Instant::now());
+        let mut text = String::new();
+        for line in &self.lines {
+            text.push_str(&format!("{}: {}\n", line.name, line.text.trim()));
+        }
+        for chat in &self.chat {
+            text.push_str(&format!("{} (chat): {}\n", chat.name, chat.text));
+        }
+        let (ctx, control) = (self.ctx.clone(), self.control.clone());
+        tokio::spawn(async move {
+            let result = if text.is_empty() {
+                Err("empty".to_string())
+            } else {
+                ctx.text.notes(&text, lang).await.map_err(|e| {
+                    tracing::warn!("meeting notes: {e:#}");
+                    "failed".to_string()
+                })
+            };
+            let _ = control.send(Control::Notes { to: id, result });
+        });
+    }
+
+    // ---- Media ---------------------------------------------------------------------------------
+
+    fn media_event(&mut self, id: PeerId, event: Event) {
+        match event {
+            Event::MediaData(data) => {
+                let track = self
+                    .member(id)
+                    .and_then(Member::peer)
+                    .and_then(|p| p.uplink.track(data.mid));
+                match track {
+                    Some(track) if track.is_video() => self.video(id, track, data),
+                    Some(track) => {
+                        let level = data.ext_vals.audio_level.unwrap_or(-127);
+                        let loud = level > -45;
+                        let start = data.audio_start_of_talk_spurt;
+                        let ticks = data.time.numer();
+                        self.audio(id, track, &data.data, ticks, data.network_time, loud, start);
+                    }
+                    None => {}
+                }
+            }
+            Event::KeyframeRequest(request) => {
+                let source = self
+                    .member(id)
+                    .and_then(Member::peer)
+                    .and_then(|p| p.source_of(request.mid));
+                if let Some(((source, track), layer)) = source {
+                    self.keyframe(source, track, layer);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn video(&mut self, id: PeerId, track: Track, data: MediaData) {
+        let layer = data
+            .rid
+            .and_then(|rid| LAYERS.iter().position(|l| rid.to_string().trim_end() == *l))
+            .unwrap_or(0);
+        let Some(member) = self.member(id) else {
+            return;
+        };
+        let mut new_layer = false;
+        if track == Track::Camera {
+            member.simulcast = data.rid.is_some();
+            new_layer = member.layers[layer].is_none();
+            member.layers[layer] = Some(data.network_time);
+        }
+        // Frames may come a moment before the message that says so. The next complete picture is
+        // asked for as soon as somebody may see them.
+        if !member.shows(track) {
+            return;
+        }
+        let frame = Frame {
+            source: (id, track),
+            layer,
+            ticks: data.time.numer(),
+            at: data.network_time,
+            data: &data.data,
+            keyframe: data.is_keyframe(),
+            contiguous: data.contiguous,
+            talkspurt: false,
+        };
+        for other in self.members.iter_mut().filter(|m| m.id != id) {
+            if let Some(peer) = other.peer() {
+                peer.forward(&frame);
+            }
+        }
+        if new_layer {
+            let ids: Vec<_> = self.members.iter().map(|m| m.id).collect();
+            ids.into_iter().for_each(|id| self.allocate(id));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn audio(
+        &mut self,
+        id: PeerId,
+        track: Track,
+        data: &Arc<[u8]>,
+        ticks: u64,
+        at: Instant,
+        loud: bool,
+        talkspurt: bool,
+    ) {
+        let allowed = self.rules.allowed;
+        if track == Track::Mic
+            && self
+                .member(id)
+                .is_none_or(|m| m.held || m.silenced || !m.may(Power::Mic, &allowed))
+        {
+            return;
+        }
+        if track == Track::ScreenAudio && self.member(id).is_none_or(|m| !m.shows(track)) {
+            return;
+        }
+        let frame = Frame {
+            source: (id, track),
+            layer: 0,
+            ticks,
+            at,
+            data,
+            keyframe: true,
+            contiguous: true,
+            talkspurt,
+        };
+        for other in self.members.iter_mut().filter(|m| m.id != id) {
+            if let Some(peer) = other.peer() {
+                peer.forward(&frame);
+            }
+        }
+        if track != Track::Mic {
+            return;
+        }
+        let rate = self.ctx.speech.rate;
+        let listening = self
+            .members
+            .iter()
+            .any(|m| matches!(m.link, Link::Agent { hears: Some(_), .. }));
+        let Some(index) = self.members.iter().position(|m| m.id == id) else {
+            return;
+        };
+        let member = &mut self.members[index];
+        if !member.mic && member.muted.is_none_or(|t| at > t + LAST_PACKETS) {
+            return;
+        }
+        if loud {
+            member.talking = Some(at);
+        }
+        if member.speech.targets.is_empty() && !listening {
+            return;
+        }
+        if member.speech.decoder.is_none() {
+            member.speech.decoder = SpeechDecoder::new(rate).ok();
+        }
+        let Some(pcm) = member.speech.decoder.as_mut().and_then(|d| d.decode(data)) else {
+            return;
+        };
+        let pcm: Arc<[i16]> = pcm.into();
+        for other in self.members.iter().filter(|m| m.id != id) {
+            if let Link::Agent {
+                hears: Some(tx), ..
+            } = &other.link
+            {
+                let _ = tx.try_send(Heard {
+                    speaker: id,
+                    pcm: pcm.clone(),
+                });
+            }
+        }
+        let speech = &mut self.members[index].speech;
+        let gate = speech.gate.push(&pcm, tokio::time::Instant::now());
+        if speech.gate.is_loud() {
+            let length = Duration::from_secs(1) * pcm.len() as u32 / rate;
+            speech.turn.loud(Instant::now(), length);
+        }
+        self.feed(index, gate, pcm);
+    }
+
+    /// Sends speech to the sessions that need it. Silence stays here.
+    fn feed(&mut self, index: usize, gate: Gate, pcm: Arc<[i16]>) {
+        let engine = &self.ctx.speech;
+        let member = &mut self.members[index];
+        let id = member.id;
+        let speech = &mut member.speech;
+        match gate {
+            Gate::Closed => {
+                speech.preroll.push_back(pcm);
+                if speech.preroll.len() > PREROLL {
+                    speech.preroll.pop_front();
+                }
+            }
+            Gate::JustClosed => speech.pause(),
+            Gate::Opened | Gate::Open => {
+                for target in &speech.targets {
+                    let session = speech
+                        .sessions
+                        .entry(target.clone())
+                        .or_insert_with(|| open_session(engine, &self.control, id, target.clone()));
+                    for early in &speech.preroll {
+                        let _ = session.input.try_send(Input::Audio(early.clone()));
+                    }
+                    let _ = session.input.try_send(Input::Audio(pcm.clone()));
+                }
+                speech.preroll.clear();
+            }
+        }
+    }
+
+    // ---- Interpreting ----------------------------------------------------------------------------
+
+    fn speech(&mut self, speaker: PeerId, target: Target, event: translate::Event) {
+        let Some(member) = self.member(speaker) else {
+            return;
+        };
+        let speech = &mut member.speech;
+        let Some(session) = speech.sessions.get_mut(&target) else {
+            return;
+        };
+        match event {
+            translate::Event::Audio(pcm) => {
+                if let Some(voice) = &session.voice {
+                    let _ = voice.send(VoiceIn::Pcm(pcm));
+                }
+            }
+            translate::Event::State(state) => {
+                session.state = state;
+                self.tell_listeners(speaker, &target);
+            }
+            translate::Event::Source { text, lang } => {
+                if !speech.writes_source(&target) {
+                    return;
+                }
+                let known = speech.heard.is_some();
+                if let Some(lang) = lang.filter(|l| speech.heard.as_ref() != Some(l)) {
+                    speech.heard = Some(lang);
+                    if known || member_heard_differs(member) {
+                        let targets: Vec<_> = member.speech.sessions.keys().cloned().collect();
+                        targets.iter().for_each(|t| self.tell_listeners(speaker, t));
+                    }
+                }
+                self.write(speaker, None, &text);
+                if let Some(member) = self.member(speaker) {
+                    member.speech.turn.write(&text, Instant::now());
+                }
+            }
+            translate::Event::Translation { text } => {
+                if let Target::Lang(lang) = target {
+                    self.write(speaker, Some(lang), &text);
+                }
+            }
+        }
+    }
+
+    fn tell_listeners(&mut self, speaker: PeerId, target: &Target) {
+        let Target::Lang(lang) = target else { return };
+        let Some(from) = self.members.iter().find(|m| m.id == speaker) else {
+            return;
+        };
+        let state = from.speech.sessions.get(target).map(|s| s.state);
+        let same = from
+            .speech
+            .heard
+            .as_deref()
+            .is_some_and(|h| same_language(h, lang));
+        let listeners: Vec<_> = self
+            .members
+            .iter()
+            .filter(|m| m.lang == lang && m.needs_interpreter(from))
+            .map(|m| m.id)
+            .collect();
+        for id in listeners {
+            self.send(
+                id,
+                &ServerMessage::Interpreter {
+                    speaker,
+                    state,
+                    same,
+                },
+            );
+        }
+    }
+
+    fn interpreted(&mut self, speaker: PeerId, lang: String, frame: Arc<[u8]>) {
+        let now = Instant::now();
+        let target = Target::Lang(lang.clone());
+        let Some(from) = self.members.iter_mut().find(|m| m.id == speaker) else {
+            return;
+        };
+        let Some(session) = from.speech.sessions.get_mut(&target) else {
+            return;
+        };
+        let (ticks, talkspurt) = session.clock.next(now);
+        let frame = Frame {
+            source: (speaker, Track::Interpreter),
+            layer: 0,
+            ticks,
+            at: now,
+            data: &frame,
+            keyframe: true,
+            contiguous: true,
+            talkspurt,
+        };
+        for member in self.members.iter_mut().filter(|m| m.lang == lang) {
+            if let Some(peer) = member.peer() {
+                peer.forward(&frame);
+            }
+        }
+    }
+
+    /// Adds words to the speaker's current line. `lang` is set for translated words.
+    fn write(&mut self, speaker: PeerId, lang: Option<String>, text: &str) {
+        let now = Instant::now();
+        let Some(index) = self.members.iter().position(|m| m.id == speaker) else {
+            return;
+        };
+        let speech = &self.members[index].speech;
+        // Translations run behind. Their last sentence belongs to the line that has the original.
+        let behind = speech
+            .closed
+            .filter(|(_, at)| lang.is_some() && now - *at < LAG)
+            .and_then(|(id, _)| self.lines.iter().rev().find(|l| l.id == id))
+            .filter(|line| {
+                let done = lang.as_ref().and_then(|l| line.translations.get(l));
+                done.map_or(0, |t| sentences(t)) < sentences(&line.text)
+            })
+            .map(|line| line.id);
+        let late = behind.is_some()
+            || lang.is_some()
+                && speech.line.is_none()
+                && now - speech.touched < Duration::from_secs(6);
+        let line_id = match behind.or(speech.line) {
+            Some(id) => id,
+            // A translation often finishes after its speaker did.
+            None if late && self.lines.iter().any(|l| l.speaker == speaker) => {
+                self.lines
+                    .iter()
+                    .rev()
+                    .find(|l| l.speaker == speaker)
+                    .expect("just checked")
+                    .id
+            }
+            None => {
+                let id = self.id();
+                let member = &mut self.members[index];
+                member.speech.line = Some(id);
+                self.lines.push_back(Line {
+                    id,
+                    speaker,
+                    name: member.name.clone(),
+                    at: now_ms(),
+                    until: now_ms(),
+                    text: String::new(),
+                    lang: None,
+                    translations: BTreeMap::new(),
+                    done: false,
+                });
+                if self.lines.len() > MAX_LINES {
+                    self.lines.pop_front();
+                }
+                id
+            }
+        };
+        if !late {
+            self.members[index].speech.touched = now;
+        }
+        let heard = self.members[index].speech.heard.clone();
+        let Some(line) = self.lines.iter_mut().rev().find(|l| l.id == line_id) else {
+            return;
+        };
+        match lang {
+            Some(lang) => continue_text(line.translations.entry(lang).or_default(), text),
+            None => {
+                continue_text(&mut line.text, text);
+                line.lang = heard;
+            }
+        }
+        line.until = now_ms();
+        let full = line.text.chars().count() > 220
+            && line
+                .text
+                .trim_end()
+                .ends_with(['.', '!', '?', '。', '؟', '…']);
+        let line = line.clone();
+        self.broadcast(&ServerMessage::Line(line));
+        if full {
+            self.close_line(speaker);
+        }
+    }
+
+    fn close_line(&mut self, speaker: PeerId) {
+        let Some(member) = self.member(speaker) else {
+            return;
+        };
+        let Some(id) = member.speech.line.take() else {
+            return;
+        };
+        member.speech.closed = Some((id, Instant::now()));
+        let Some(line) = self.lines.iter_mut().rev().find(|l| l.id == id) else {
+            return;
+        };
+        line.done = true;
+        let line = line.clone();
+        self.broadcast(&ServerMessage::Line(line));
+    }
+
+    // ---- Housekeeping --------------------------------------------------------------------------------
+
+    fn tick(&mut self, slow: bool) {
+        let now = Instant::now();
+        let mut over = Vec::new();
+        for member in &mut self.members {
+            if member.muted.is_some_and(|t| now > t + LAST_PACKETS) {
+                member.muted = None;
+                if member.speech.gate.close() {
+                    member.speech.pause();
+                }
+            }
+            if member.speech.gate.is_open()
+                && member.speech.gate.expire(tokio::time::Instant::now()) == Gate::JustClosed
+            {
+                member.speech.pause();
+            }
+            let patience = if member.speech.gate.is_open() {
+                LINE_LONGEST_PAUSE
+            } else {
+                LINE_PAUSE
+            };
+            if member.speech.line.is_some() && now - member.speech.touched > patience {
+                over.push(member.id);
+            }
+        }
+        over.into_iter().for_each(|id| self.close_line(id));
+        self.check_looks(now);
+
+        let speaking: Vec<_> = self
+            .members
+            .iter()
+            .filter(|m| {
+                m.talking
+                    .is_some_and(|t| now - t < Duration::from_millis(500))
+            })
+            .map(|m| m.id)
+            .collect();
+        if speaking != self.speaking {
+            self.speaking = speaking.clone();
+            self.broadcast(&ServerMessage::Speaking { ids: speaking });
+        }
+        if !slow {
+            return;
+        }
+        let ids: Vec<_> = self.members.iter().map(|m| m.id).collect();
+        ids.into_iter().for_each(|id| self.allocate(id));
+
+        let gone: Vec<_> = self
+            .members
+            .iter()
+            .filter(
+                |m| matches!(&m.link, Link::Browser(s) if s.away.is_some_and(|t| now - t > AWAY)),
+            )
+            .map(|m| m.id)
+            .collect();
+        gone.into_iter().for_each(|id| self.remove(id));
+        if self.empty_since.is_some_and(|t| now - t > EMPTY) {
+            self.closing = true;
+        }
+    }
+}
+
+impl Speech {
+    fn new() -> Self {
+        Self {
+            gate: SpeechGate::new(),
+            decoder: None,
+            preroll: VecDeque::new(),
+            targets: Vec::new(),
+            sessions: BTreeMap::new(),
+            scribe: None,
+            heard: None,
+            line: None,
+            touched: Instant::now(),
+            closed: None,
+            turn: Turn::default(),
+        }
+    }
+
+    fn pause(&mut self) {
+        for session in self.sessions.values() {
+            let _ = session.input.try_send(Input::Pause);
+        }
+    }
+
+    /// Every session hears the same words, so only one of them writes them down. It keeps the job
+    /// while it is live: sessions connect at different moments, and a change of writer in the
+    /// middle of a sentence would write that sentence twice.
+    fn writes_source(&mut self, target: &Target) -> bool {
+        let busy = self
+            .scribe
+            .as_ref()
+            .and_then(|t| self.sessions.get(t))
+            .is_some_and(|s| s.state == State::Live);
+        if !busy {
+            self.scribe = Some(target.clone());
+        }
+        self.scribe.as_ref() == Some(target)
+    }
+}
+
+/// Adds the next words. After a pause a provider starts a new sentence without the space before it.
+fn continue_text(text: &mut String, more: &str) {
+    let mut end = text.chars().rev();
+    let ended = matches!(end.next(), Some('.' | '!' | '?' | '…'))
+        // The point of an initial, as in "U.S.", ends nothing.
+        && end.by_ref().take(2).filter(|c| c.is_alphanumeric()).count() == 2;
+    if ended && more.starts_with(char::is_uppercase) {
+        text.push(' ');
+    }
+    text.push_str(more);
+}
+
+/// How many sentences have ended in this text. A point inside a number or a name does not count.
+fn sentences(text: &str) -> usize {
+    let mut chars = text.chars().peekable();
+    let mut count = 0;
+    while let Some(c) = chars.next() {
+        let ends = match c {
+            '。' | '！' | '？' | '؟' | '।' => true,
+            '.' | '!' | '?' | '…' => chars.peek().is_none_or(|n| n.is_whitespace()),
+            _ => false,
+        };
+        count += usize::from(ends);
+    }
+    count
+}
+
+fn member_heard_differs(member: &Member) -> bool {
+    member
+        .speech
+        .heard
+        .as_deref()
+        .is_some_and(|h| !same_language(h, member.spoken))
+}
+
+fn open_session(
+    engine: &Engine,
+    control: &mpsc::UnboundedSender<Control>,
+    speaker: PeerId,
+    target: Target,
+) -> Session {
+    let voice = match &target {
+        Target::Lang(lang) => {
+            let (control, lang) = (control.clone(), lang.clone());
+            Some(spawn_voice(move |frame| {
+                let frame = frame.as_ref().into();
+                let lang = lang.clone();
+                control
+                    .send(Control::SpeechVoice {
+                        speaker,
+                        lang,
+                        frame,
+                    })
+                    .is_ok()
+            }))
+        }
+        Target::Transcript => None,
+    };
+    let control = control.clone();
+    let key = target.clone();
+    let input = engine.open(target, move |event| {
+        let _ = control.send(Control::Speech {
+            speaker,
+            target: key.clone(),
+            event,
+        });
+    });
+    Session {
+        input,
+        voice,
+        state: State::Connecting,
+        clock: VoiceClock::default(),
+    }
+}
+
+fn encode(message: &ServerMessage) -> Utf8Bytes {
+    serde_json::to_string(message)
+        .expect("messages always serialize")
+        .into()
+}
+
+/// A browser that cannot keep up is disconnected. It comes back and gets the current state.
+fn push(seat: &mut Seat, text: Utf8Bytes) {
+    if seat.away.is_none() && seat.out.try_send(text).is_err() {
+        let (closed, _) = mpsc::channel(1);
+        seat.out = closed;
+        seat.away = Some(Instant::now());
+        seat.peer = None;
+    }
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// Names end up on other people's screens. Control characters and direction overrides could
+/// make one name look like another.
+pub fn clean(text: &str, max: usize) -> String {
+    let bad = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+    };
+    let text: String = text.chars().filter(|c| !bad(*c)).collect();
+    text.trim().chars().take(max).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_sentence_gets_its_space() {
+        let joined = |parts: &[&str]| {
+            let mut text = String::new();
+            parts.iter().for_each(|p| continue_text(&mut text, p));
+            text
+        };
+        assert_eq!(joined(&["All done.", "Perfect."]), "All done. Perfect.");
+        assert_eq!(joined(&["Tamam mı?", "İyi."]), "Tamam mı? İyi.");
+        assert_eq!(joined(&["All done.", " Perfect."]), "All done. Perfect.");
+        assert_eq!(joined(&["It is 13.", "50 now"]), "It is 13.50 now");
+        assert_eq!(joined(&["The U.", "S. team"]), "The U.S. team");
+        assert_eq!(joined(&["はい。", "そうです。"]), "はい。そうです。");
+    }
+
+    #[test]
+    fn sentences_are_counted_in_any_script() {
+        assert_eq!(sentences("The price is 3.50 at example.com"), 0);
+        assert_eq!(sentences("Really?! Yes. It is 3.50."), 3);
+        assert_eq!(sentences("はい。そうです。"), 2);
+        assert_eq!(sentences("Bitti… Peki"), 1);
+    }
+
+    #[test]
+    fn one_session_writes_the_original_words_until_it_is_gone() {
+        let [en, ja] = ["en", "ja"].map(|l| Target::Lang(l.into()));
+        let mut speech = Speech::new();
+        for target in [&en, &ja] {
+            let session = Session {
+                input: mpsc::channel(1).0,
+                voice: None,
+                state: State::Connecting,
+                clock: VoiceClock::default(),
+            };
+            speech.sessions.insert(target.clone(), session);
+        }
+        // Japanese connects first and starts the sentence. English follows a moment later.
+        speech.sessions.get_mut(&ja).unwrap().state = State::Live;
+        assert!(speech.writes_source(&ja));
+        speech.sessions.get_mut(&en).unwrap().state = State::Live;
+        assert!(!speech.writes_source(&en));
+        assert!(speech.writes_source(&ja));
+        // Its last listener leaves, so somebody else has to take over.
+        speech.sessions.remove(&ja);
+        assert!(speech.writes_source(&en));
+    }
+}

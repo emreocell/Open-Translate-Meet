@@ -1,29 +1,26 @@
 # Changelog
 
-## 0.2.0 - Initial public release
+## 1.0.0
 
-### Standalone installation
+A new program under the old name. Nothing of the PHP version is left in it.
 
-- Kept plain PHP and browser JavaScript with LiveKit media. Added a standalone administrator, portable private configuration, neutral branding, configurable SMTP, optional Google Calendar, and separate speech/text provider settings.
-- Added Composer/npm lockfiles, exact browser-asset provenance and checksums, third-party notices, the Apache-2.0 license, Apache/Nginx examples, Docker packaging and a local setup CLI.
+- One Rust binary with the web app inside. LiveKit, PHP, Composer and FFmpeg are no longer needed.
+- Its own media server, with simulcast, screen sharing, and TCP for networks that block UDP.
+- Speech is interpreted on the server, once per language instead of once per listener.
+- Gemini, OpenAI, any OpenAI-compatible text model, and a bridge for your own speech model.
+- Several API keys share the work. When one is used up or slow, the next one or another provider takes over.
+- An MCP server and a WebSocket for AI agents and voice bots. Agents hear a sentence about a second after it ends, keep listening while they speak, stop when somebody talks over them, and write in the chat when no voice is available.
+- An AI can look at a camera or a shared screen: one picture, when somebody asks for it and the person allows it.
+- `otm --tunnel` shares a meeting from your own computer, through a free Cloudflare Tunnel, and `otm --tailscale` with your own devices.
+- A mini window shows who speaks, or the shared screen, while you work in another tab.
+- Hosts can record a meeting as a video file, with the shared screen, captions and the interpreter's voice. It is made in their browser and stays on their computer.
+- Hosts can mute, stop cameras and shared screens, remove and block people, choose co-hosts, and decide what guests may use.
+- Any picture gets large with one tap, on your own screen only. A host can put one in front for everybody. Automatic, grid and speaker view, full screen, and a corner picture that goes where you drag it.
+- Phones change between the front and the back camera, also in the middle of a meeting.
+- A weak connection is noticed and explained, with a switch that saves data. Whoever talks while muted gets a hint.
+- Push to talk and other keyboard shortcuts. Press `?` to see them.
+- A QR code brings a phone into the very meeting that is on the screen.
+- A new interface, in English and Turkish, with six themes, light and dark.
+- HTTPS with a certificate from Let's Encrypt, by naming a domain.
 
-### Authentication and lifecycle
-
-- Separated revocable application membership from short-lived media credentials. Room registration, admission, capacity, expiry, closure and host roles are authoritative on the server.
-- Moved private host capabilities into URL fragments; ordinary invitation copying excludes host credentials. Added invitation rotation, waiting-room approval and rejection, and server-controlled participant language changes.
-- Added authenticated LiveKit webhook reconciliation, durable cleanup retries, bounded uploads, actual image/video validation, membership-protected downloads and rate/concurrency controls.
-- Hardened administrator sessions, CSRF/origin checks, OAuth state and account/calendar binding. Booking state transitions and retry identifiers prevent duplicate reservations and unsafe cross-account calendar changes.
-
-### Meeting experience
-
-- Added in-meeting language changes, translation/connection health, bounded reconnect and audio queues, and original-audio recovery when translated output stops.
-- Bound captions and chat attribution to the authenticated media sender. Added optional text translation, retained originals, upload cancellation and visible send failures.
-- Added opt-in transcript capture, separate summary consent, speaker withdrawal/deletion, JSON/text export and evidence-linked AI draft summaries. Usage estimates clearly distinguish client observations from provider billing.
-- Added private booking management links, cancellation/rescheduling, notification retry and explicit pending calendar/media status. Expanded localized meeting, booking, administration and privacy interfaces.
-
-### Verification
-
-- Added regression suites for authorization, concurrent admission, webhook replay, files, booking/DST/provider failures, consent races, media/translation state and browser flows with local provider fixtures.
-- Added CI for PHP 8.2/8.4, JavaScript, dependency audits, asset integrity, masked full-history secret scanning, browser screenshots and container installation checks.
-- Real WebRTC, paid providers, SMTP delivery and device/browser acceptance require separate staging validation. Passing isolated tests is not a production deployment approval.
-
+Not carried over: booking with calendars and email, attachments in the chat, the administration panel, transcripts kept on the server, and ten of the twelve interface languages. The old code stays on the branch `legacy-php`.

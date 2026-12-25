@@ -1,0 +1,12 @@
+name: Idea
+description: Something the app should do
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: What do you want to do, and what is in the way?
+      description: The situation helps more than a finished solution.
+    validations: { required: true }
+  - type: textarea
+    attributes:
+      label: How could it work?

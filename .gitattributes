@@ -1,7 +1,5 @@
 * text=auto eol=lf
-*.patch -text
-*.wasm binary
-*.onnx binary
 *.png binary
-*.jpg binary
 *.woff2 binary
+Cargo.lock linguist-generated
+web/pnpm-lock.yaml linguist-generated

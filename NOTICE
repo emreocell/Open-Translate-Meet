@@ -1,11 +1,8 @@
 Open Translate Meet
-Copyright 2026 Emre Öcel and Open Translate Meet contributors.
+Copyright 2026 Emre Öcel and contributors
 
-Originally developed by Emre Öcel.
+Licensed under the Apache License, Version 2.0.
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE),
-except for third-party components identified in THIRD_PARTY_NOTICES.md and
-LICENSES/, which retain their own licenses.
-
-Names, logos and trademarks of third-party providers are not licensed by the
-project license and do not imply sponsorship or endorsement.
+The web app embeds the font Manrope (SIL Open Font License 1.1), icons from Lucide (ISC License),
+lottie-web by Airbnb (MIT License), and Noto Animated Emoji by Google (CC BY 4.0).
+The server contains the Opus codec (BSD 3-Clause License).

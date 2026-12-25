@@ -1,0 +1,209 @@
+/* Icons move when someone points at their button, and when their button changes. All of it works on
+   the class names and shapes of Lucide, so components just use an icon. */
+@media (prefers-reduced-motion: no-preference) {
+  .lucide-icon,
+  .lucide-icon * {
+    transform-box: view-box;
+    transform-origin: center;
+  }
+
+  /* ---- Switched off or on ---- */
+
+  /* The line through the icon draws itself. */
+  .lucide-mic-off path:nth-child(5),
+  .lucide-video-off path:nth-child(3),
+  .lucide-eye-off path:nth-child(4),
+  .lucide-check path {
+    stroke-dasharray: 30;
+    animation: icon-draw 320ms ease-out;
+  }
+  .lucide-mic,
+  .lucide-video,
+  .lucide-captions,
+  .lucide-captions-off {
+    animation: icon-pop 260ms cubic-bezier(0.3, 1.6, 0.5, 1);
+  }
+  [aria-pressed='true'] > .lucide-hand {
+    transform-origin: 50% 90%;
+    animation: icon-wave 900ms ease-in-out 2;
+  }
+
+  /* ---- Pointed at ---- */
+
+  @media (hover: hover) {
+    :is(button, a):is(:hover, :focus-visible) {
+      .lucide-hand {
+        transform-origin: 50% 90%;
+        animation: icon-wave 900ms ease-in-out;
+      }
+      .lucide-mic {
+        animation: icon-hop 420ms ease-out;
+      }
+      .lucide-video path {
+        animation: icon-nudge 460ms ease-out;
+        --x: 2px;
+      }
+      .lucide-monitor-up path:nth-child(-n + 2) {
+        --y: -2.5px;
+        animation: icon-nudge 520ms ease-out;
+      }
+      .lucide-captions path {
+        stroke-dasharray: 26;
+        animation: icon-draw 620ms ease-out;
+      }
+      .lucide-scroll-text path:nth-child(-n + 2) {
+        stroke-dasharray: 26;
+        animation: icon-draw 700ms ease-out;
+      }
+      .lucide-face-slightly-smiling-plus,
+      .lucide-palette,
+      .lucide-picture-in-picture-2 rect,
+      .lucide-message-square {
+        animation: icon-wiggle 520ms ease-in-out;
+      }
+      .lucide-ellipsis circle,
+      .lucide-ellipsis-vertical circle {
+        --y: -3px;
+        animation: icon-nudge 420ms ease-out;
+      }
+      .lucide-ellipsis circle:nth-child(1),
+      .lucide-ellipsis-vertical circle:nth-child(1) {
+        animation-delay: 80ms;
+      }
+      .lucide-ellipsis circle:nth-child(2),
+      .lucide-ellipsis-vertical circle:nth-child(2) {
+        animation-delay: 160ms;
+      }
+      .lucide-log-out path:nth-child(-n + 2),
+      .lucide-arrow-right,
+      .lucide-send-horizontal {
+        --x: 3px;
+        animation: icon-nudge 460ms ease-out;
+      }
+      .lucide-users path:nth-child(n + 2):nth-child(-n + 3) {
+        --x: 2px;
+        animation: icon-nudge 460ms ease-out;
+      }
+      .lucide-user-plus line {
+        transform-origin: 19px 11px;
+        animation: icon-turn 480ms ease-out;
+      }
+      .lucide-settings {
+        --turn: 60deg;
+        animation: icon-turn 620ms ease-in-out;
+      }
+      .lucide-x {
+        animation: icon-turn 360ms ease-out;
+      }
+      .lucide-copy rect {
+        --x: 1.5px;
+        --y: 1.5px;
+        animation: icon-nudge 380ms ease-out;
+      }
+      .lucide-languages path:nth-child(-n + 4) {
+        --y: -1.5px;
+        animation: icon-nudge 460ms ease-out;
+      }
+      .lucide-languages path:nth-child(n + 5) {
+        --y: 1.5px;
+        animation: icon-nudge 460ms 90ms ease-out;
+      }
+      .lucide-maximize,
+      .lucide-maximize-2,
+      .lucide-minimize,
+      .lucide-minimize-2,
+      .lucide-layout-dashboard {
+        animation: icon-pop 360ms ease-out;
+      }
+      .lucide-sliders-horizontal path:is(:nth-child(3), :nth-child(4)) {
+        --x: -3px;
+        animation: icon-nudge 560ms ease-in-out;
+      }
+      .lucide-sliders-horizontal path:nth-child(8) {
+        --x: 3px;
+        animation: icon-nudge 560ms ease-in-out;
+      }
+      .lucide-rotate-ccw-clock {
+        --turn: -360deg;
+        animation: icon-turn 700ms ease-in-out;
+      }
+      .lucide-chevron-down {
+        --y: 2px;
+        animation: icon-nudge 380ms ease-out;
+      }
+      .lucide-chevron-left {
+        --x: -2px;
+        animation: icon-nudge 380ms ease-out;
+      }
+      .lucide-chevron-right {
+        --x: 2px;
+        animation: icon-nudge 380ms ease-out;
+      }
+      .lucide-pin,
+      .lucide-pin-off {
+        --y: 2px;
+        animation: icon-nudge 380ms ease-out;
+      }
+      .lucide-eye circle {
+        --x: 2px;
+        animation: icon-nudge 520ms ease-in-out;
+      }
+    }
+  }
+  .lucide-sparkles path:nth-child(n + 2),
+  .lucide-sparkles circle {
+    animation: icon-twinkle 2.6s ease-in-out infinite;
+  }
+  .lucide-sparkles circle {
+    animation-delay: 1.3s;
+  }
+}
+
+@keyframes icon-draw {
+  from {
+    stroke-dashoffset: 30;
+  }
+}
+@keyframes icon-pop {
+  from {
+    transform: scale(0.7);
+  }
+}
+@keyframes icon-hop {
+  40% {
+    transform: translateY(-2px) scaleY(1.06);
+  }
+}
+@keyframes icon-nudge {
+  45% {
+    transform: translate(var(--x, 0), var(--y, 0));
+  }
+}
+@keyframes icon-wave {
+  20%,
+  60% {
+    transform: rotate(-14deg);
+  }
+  40%,
+  80% {
+    transform: rotate(12deg);
+  }
+}
+@keyframes icon-wiggle {
+  25% {
+    transform: rotate(-9deg) scale(1.06);
+  }
+  65% {
+    transform: rotate(8deg) scale(1.06);
+  }
+}
+@keyframes icon-turn {
+  to {
+    transform: rotate(var(--turn, 90deg));
+  }
+}
+@keyframes icon-twinkle {
+  50% {
+    opacity: 0.25;
+  }
+}
