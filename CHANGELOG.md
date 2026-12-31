@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Meetings share the interpreters. When none is left, the meeting that holds the most gives one to a meeting that needs it.
+- A key that breaks under too much work gets less of it afterwards.
+- `GEMINI_PAID_API_KEY` holds paid keys, which step in after the free ones, and `OTM_PAID_ONLY_IN=EEA` keeps free keys away from countries where Google does not allow them.
+- A long name of a microphone or speaker no longer makes the sound settings wider than a phone.
+
 ## 1.0.0
 
 A new program under the old name. Nothing of the PHP version is left in it.

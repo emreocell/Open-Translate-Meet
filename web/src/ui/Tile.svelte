@@ -172,14 +172,16 @@
               'badge langs',
               {
                 live: interpreter?.state === 'live' && !interpreter.same,
-                failed: interpreter?.state === 'failed' || interpreter?.state === 'busy',
+                failed: ['failed', 'busy', 'unavailable'].includes(interpreter?.state ?? ''),
               },
             ]}
             data-tip={interpreter?.state === 'failed'
               ? i18n.m.interpreterFailed
               : interpreter?.state === 'busy'
                 ? i18n.m.interpreterBusy
-                : i18n.m.interpretedFrom(nativeName(person.spoken))}
+                : interpreter?.state === 'unavailable'
+                  ? i18n.m.interpreterUnavailable
+                  : i18n.m.interpretedFrom(nativeName(person.spoken))}
           >
             {shortCode(person.spoken)}<span aria-hidden="true">→</span>{shortCode(
               settings.lang ?? 'en',

@@ -111,6 +111,14 @@ impl App {
         }
         socket.ip()
     }
+
+    /// Where the visitor is, as Cloudflare says. Anybody else could make it up.
+    fn country<'a>(&self, headers: &'a HeaderMap, socket: SocketAddr) -> Option<&'a str> {
+        let config = &self.hub.config;
+        let behind = config.trust_proxy || (config.tunneling() && socket.ip().is_loopback());
+        let country = headers.get("cf-ipcountry").filter(|_| behind)?;
+        country.to_str().ok()
+    }
 }
 
 async fn assets(uri: Uri) -> Response {
@@ -217,13 +225,14 @@ async fn join(
     Path(id): Path<String>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    let paid_only = app.hub.config.paid_only(app.country(&headers, socket));
     let ip = app.client_ip(&headers, socket);
     if !app.limits.allow(ip, "join", 60, Duration::from_secs(60)) {
         return refuse(StatusCode::TOO_MANY_REQUESTS, "tooManyTries");
     }
     upgrade
         .max_message_size(look::MAX_MESSAGE)
-        .on_upgrade(move |socket| session(app, id, socket))
+        .on_upgrade(move |socket| session(app, id, paid_only, socket))
 }
 
 /// What a browser says is short. Only a picture that an AI asked for may be larger.
@@ -232,7 +241,7 @@ const MESSAGE: usize = 256 * 1024;
 /// The app pings every 10 seconds. Silence for this long means the network is gone.
 const SILENCE: Duration = Duration::from_secs(30);
 
-async fn session(app: App, room: String, mut socket: WebSocket) {
+async fn session(app: App, room: String, paid_only: bool, mut socket: WebSocket) {
     let first = timeout(Duration::from_secs(10), socket.recv()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
         return;
@@ -253,6 +262,7 @@ async fn session(app: App, room: String, mut socket: WebSocket) {
             };
             Control::Join {
                 hello,
+                paid_only,
                 out: out.clone(),
                 reply,
             }

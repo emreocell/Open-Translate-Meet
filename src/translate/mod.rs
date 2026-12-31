@@ -6,6 +6,7 @@
 mod bridge;
 pub(crate) mod gemini;
 mod openai;
+mod slots;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,12 +15,14 @@ use anyhow::Context;
 use futures_util::{SinkExt, StreamExt};
 use http::Request;
 use serde::Serialize;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
+use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 use crate::config::{Config, SpeechProvider};
 use crate::pool::{Pool, Trouble, Turn};
+pub use slots::Meeting;
+use slots::{Slot, Slots};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Target {
@@ -38,6 +41,8 @@ pub enum State {
     Failed,
     /// The server is at its session limit
     Busy,
+    /// Somebody is here for whom only paid keys may work, and there is none
+    Unavailable,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -90,6 +95,10 @@ trait Dialect: Send + Sync {
     fn transcribes(&self) -> bool {
         true
     }
+    /// Whether it works with a free key, which some countries exclude
+    fn free(&self) -> bool {
+        false
+    }
     fn request(&self, target: &Target) -> anyhow::Result<Request<()>>;
     /// First messages on a new connection
     fn hello(&self, target: &Target) -> Vec<Message>;
@@ -109,7 +118,7 @@ pub struct Engine {
     /// One line for people, such as `gemini with 3 keys, then openai`
     pub summary: String,
     pool: Arc<Pool<Talker>>,
-    slots: Arc<Semaphore>,
+    slots: Arc<Slots>,
 }
 
 impl Engine {
@@ -119,27 +128,23 @@ impl Engine {
         for (rank, provider) in config.speech_providers().into_iter().enumerate() {
             // Model, address and voice belong to the first provider. The others use their defaults.
             let first = rank == 0;
-            let own_key = config.speech_key.iter().filter(|_| first).cloned();
-            let keys = |official: &[String]| -> Vec<String> {
-                let own: Vec<_> = own_key.clone().collect();
-                if own.is_empty() {
-                    official.to_vec()
-                } else {
-                    own
-                }
-            };
+            let own_key = config.speech_key.clone().filter(|_| first);
             let url = config.speech_url.clone().filter(|_| first);
             let model = config.speech_model.clone().filter(|_| first);
             let (name, dialects): (&str, Vec<Talker>) = match provider {
                 SpeechProvider::Gemini => {
-                    let keys = keys(&config.gemini_api_key);
+                    let keys = match own_key {
+                        Some(key) => vec![(key, true)],
+                        None => config.gemini_keys(),
+                    };
                     let voice = &config.speech_voice;
-                    let make = |key| -> Talker {
+                    let make = |(key, free)| -> Talker {
                         Box::new(gemini::Gemini::new(
                             url.clone(),
                             model.clone(),
                             voice.clone(),
                             key,
+                            free,
                         ))
                     };
                     anyhow::ensure!(
@@ -149,7 +154,10 @@ impl Engine {
                     ("gemini", keys.into_iter().map(make).collect())
                 }
                 SpeechProvider::Openai => {
-                    let keys = keys(&config.openai_api_key);
+                    let keys = match own_key {
+                        Some(key) => vec![key],
+                        None => config.openai_api_key.clone(),
+                    };
                     let make = |key| -> Talker {
                         Box::new(openai::OpenAi::new(url.clone(), model.clone(), key))
                     };
@@ -172,6 +180,8 @@ impl Engine {
                 n => format!("{name} with {n} keys"),
             });
             for (n, dialect) in dialects.into_iter().enumerate() {
+                // Paid keys of a provider step in before the next provider does.
+                let rank = 2 * rank + usize::from(!dialect.free());
                 lanes.push((dialect, format!("{name} key {}", n + 1), rank));
             }
         }
@@ -179,12 +189,17 @@ impl Engine {
             rate: lanes.first().map_or(16_000, |(d, ..)| d.rate()),
             summary: summary.join(", then "),
             pool: Pool::new(lanes),
-            slots: Arc::new(Semaphore::new(config.max_sessions)),
+            slots: Slots::new(config.max_sessions),
         })
     }
 
     pub fn enabled(&self) -> bool {
         !self.pool.is_empty()
+    }
+
+    /// Whether people can be interpreted for whom free keys may not be used
+    pub fn has_paid(&self) -> bool {
+        self.pool.iter().any(|d| !d.free())
     }
 
     /// Sessions that run on a key now
@@ -199,6 +214,7 @@ impl Engine {
     /// Starts a session. It ends when the returned sender is dropped.
     pub fn open(
         &self,
+        meeting: &Arc<Meeting>,
         target: Target,
         emit: impl Fn(Event) + Send + Sync + 'static,
     ) -> mpsc::Sender<Input> {
@@ -207,6 +223,7 @@ impl Engine {
         let session = Session {
             pool: self.pool.clone(),
             rate: self.rate,
+            meeting: meeting.clone(),
             target,
             emit,
         };
@@ -219,6 +236,7 @@ struct Session<E> {
     pool: Arc<Pool<Talker>>,
     /// Sample rate of the audio we are given
     rate: u32,
+    meeting: Arc<Meeting>,
     target: Target,
     emit: E,
 }
@@ -242,13 +260,16 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
     /// Time to answer when somebody else could take over
     const CONNECT_OR_MOVE_ON: Duration = Duration::from_secs(5);
 
-    async fn run(self, mut rx: mpsc::Receiver<Input>, slots: Arc<Semaphore>) {
+    async fn run(self, mut rx: mpsc::Receiver<Input>, slots: Arc<Slots>) {
         let mut backoff = Duration::from_millis(500);
         // Speech that arrives while there is no connection waits here.
         let mut pending: Vec<i16> = Vec::new();
         // Keys that failed since the last one that worked
         let mut tried: Vec<usize> = Vec::new();
-        let fits = |d: &Talker| self.target != Target::Transcript || d.transcribes();
+        let fits = |d: &Talker| {
+            (self.target != Target::Transcript || d.transcribes())
+                && !(self.meeting.paid_only() && d.free())
+        };
         loop {
             if pending.is_empty() {
                 match rx.recv().await {
@@ -257,25 +278,23 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
                     None => return,
                 }
             }
-            let permit = match slots.clone().try_acquire_owned() {
-                Ok(permit) => permit,
-                Err(_) => {
-                    (self.emit)(Event::State(State::Busy));
-                    pending.clear();
-                    if !self.discard(&mut rx, Duration::from_secs(5)).await {
-                        return;
-                    }
-                    continue;
+            let Some(slot) = slots.take(&self.meeting) else {
+                (self.emit)(Event::State(State::Busy));
+                pending.clear();
+                if !self.discard(&mut rx, Duration::from_secs(5)).await {
+                    return;
                 }
+                continue;
             };
             (self.emit)(Event::State(State::Connecting));
             let started = Instant::now();
             let Some(turn) = self.pool.next(fits, &tried) else {
+                (self.emit)(Event::State(State::Unavailable));
                 return;
             };
             tried.push(turn.at);
             let others = self.pool.has_next(fits, &tried);
-            let end = self.connected(&mut rx, &mut pending, permit, &turn, others);
+            let end = self.connected(&mut rx, &mut pending, slot, &turn, others);
             match end.await {
                 End::Finished => return,
                 End::Idle | End::Renew => {
@@ -327,7 +346,7 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
         &self,
         rx: &mut mpsc::Receiver<Input>,
         pending: &mut Vec<i16>,
-        _permit: OwnedSemaphorePermit,
+        slot: Slot,
         turn: &Turn<Talker>,
         others: bool,
     ) -> End {
@@ -381,6 +400,7 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
                 input = rx.recv() => match input {
                     Some(Input::Audio(pcm)) => {
                         last_audio = Instant::now();
+                        slot.heard();
                         paused = None;
                         pending.extend_from_slice(&pcm);
                     }
@@ -434,6 +454,11 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
                 },
                 _ = tokio::time::sleep_until(renew_at.unwrap_or(idle_at)), if renew_at.is_some() => {
                     // What the speaker said since the last message goes to the next connection.
+                    let _ = socket.close(None).await;
+                    return End::Renew;
+                }
+                // Another meeting has none. What was just said waits for the next free place.
+                () = slot.wanted_back() => {
                     let _ = socket.close(None).await;
                     return End::Renew;
                 }

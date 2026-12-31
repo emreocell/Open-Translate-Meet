@@ -15,6 +15,8 @@ A setting can come from three places. The first one that has it wins:
 | Setting | Default | |
 | --- | --- | --- |
 | `GEMINI_API_KEY` | | Key from [Google AI Studio](https://aistudio.google.com/apikey). Enough for everything. Several, separated by commas, [share the work](PROVIDERS.md#several-keys). |
+| `GEMINI_PAID_API_KEY` | | Keys of Gemini projects with billing. They help out when the free ones are used up. See [Free and paid keys](PROVIDERS.md#free-and-paid-gemini-keys). |
+| `OTM_PAID_ONLY_IN` | | Countries whose people never use a free key, such as `DE,FR`, or `EEA`. For public servers behind Cloudflare. |
 | `OPENAI_API_KEY` | | Used without a Gemini key, and as a backup next to one. Can be several too. |
 | `OTM_SPEECH` | from the keys | Who interprets speech: `gemini`, `openai`, `bridge` or `none`. In a list like `openai,gemini` the next one steps in when the first cannot. |
 | `OTM_SPEECH_MODEL` | per provider | See [PROVIDERS.md](PROVIDERS.md). |
@@ -26,7 +28,7 @@ A setting can come from three places. The first one that has it wins:
 | `OTM_TEXT_MODEL` | per provider | |
 | `OTM_TEXT_URL` | per provider | Any OpenAI-compatible address, such as `http://localhost:11434/v1` for Ollama. |
 | `OTM_TEXT_KEY` | the key above | Only when it differs. |
-| `OTM_MAX_SESSIONS` | `32` | Interpreters at work at the same time, over all rooms. **This caps what you spend.** |
+| `OTM_MAX_SESSIONS` | `32` | Interpreters at work at the same time, over all rooms, [shared fairly](PROVIDERS.md#several-meetings-at-once). **This caps what you spend.** |
 
 ## Network
 

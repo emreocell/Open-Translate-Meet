@@ -16,6 +16,7 @@ pub struct Gemini {
     key: String,
     model: String,
     voice: Option<String>,
+    free: bool,
 }
 
 impl Gemini {
@@ -24,12 +25,14 @@ impl Gemini {
         model: Option<String>,
         voice: Option<String>,
         key: String,
+        free: bool,
     ) -> Self {
         Self {
             base: url.unwrap_or_else(|| HOST.into()),
             key,
             model: model.unwrap_or_else(|| TRANSLATE.into()),
             voice,
+            free,
         }
     }
 }
@@ -45,6 +48,10 @@ pub(crate) fn request(base: &str, key: &str) -> anyhow::Result<Request<()>> {
 impl Dialect for Gemini {
     fn request(&self, _: &Target) -> anyhow::Result<Request<()>> {
         request(&self.base, &self.key)
+    }
+
+    fn free(&self) -> bool {
+        self.free
     }
 
     fn limits_by_the_minute(&self) -> bool {
@@ -147,6 +154,7 @@ mod tests {
             key: "secret".into(),
             model: TRANSLATE.into(),
             voice: None,
+            free: true,
         }
     }
 

@@ -221,7 +221,9 @@ impl Owner {
     /// Returns when the last word has been played.
     async fn aloud(&self, reading: &mut Reading<Aloud<'_>>) -> anyhow::Result<Option<String>> {
         let voices = &self.ctx.voices;
-        let route = voices.speak(reading, self.lang, &self.ctx.speech).await?;
+        let route = voices
+            .speak(reading, self.lang, &self.handle.meeting, &self.ctx.speech)
+            .await?;
         let (done, finished) = oneshot::channel();
         let _ = self.voice.send(VoiceIn::Done(done));
         finished

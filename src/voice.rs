@@ -25,7 +25,7 @@ use crate::audio::{VOICE_RATE, pcm_from_bytes};
 use crate::config::{Config, SpeechProvider};
 use crate::pool::{Pool, Trouble};
 use crate::text::check;
-use crate::translate::{self, Engine, describe, gemini, parse, request_with_auth};
+use crate::translate::{self, Engine, Meeting, describe, gemini, parse, request_with_auth};
 
 const LIVE: &str = "gemini-4-live";
 const TTS: [&str; 2] = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"];
@@ -135,6 +135,8 @@ struct Route {
     model: String,
     base: String,
     key: String,
+    /// Some countries exclude free keys
+    free: bool,
     /// What the interpreters call this key
     key_name: String,
     voice: String,
@@ -161,18 +163,19 @@ impl Voices {
     pub fn new(config: &Config) -> anyhow::Result<Self> {
         let first = config.speech_providers().first().copied();
         // Address and key follow the interpreters, so a key never goes to a server it is not for.
-        let provider = |who: SpeechProvider, host: &str, keys: &[String]| {
+        let provider = |who: SpeechProvider, host: &str, keys: Vec<(String, bool)>| {
             let own = first == Some(who);
             let url = config.speech_url.clone().filter(|_| own);
             let base = config.voice_url.clone().or(url);
             let keys = match &config.speech_key {
-                Some(key) if own => vec![key.clone()],
-                _ => keys.to_vec(),
+                Some(key) if own => vec![(key.clone(), who == SpeechProvider::Gemini)],
+                _ => keys,
             };
             (base.unwrap_or_else(|| host.into()), keys)
         };
-        let gemini = provider(SpeechProvider::Gemini, GEMINI, &config.gemini_api_key);
-        let openai = provider(SpeechProvider::Openai, OPENAI, &config.openai_api_key);
+        let gemini = provider(SpeechProvider::Gemini, GEMINI, config.gemini_keys());
+        let openai = config.openai_api_key.iter().map(|k| (k.clone(), false));
+        let openai = provider(SpeechProvider::Openai, OPENAI, openai.collect());
         let voice = config.speech_voice.as_deref().unwrap_or(VOICE);
         let mut lanes = Vec::new();
         let reader = config.voice_model.as_deref().unwrap_or(LIVE);
@@ -185,16 +188,19 @@ impl Voices {
         .into_iter()
         .enumerate()
         {
-            for (n, key) in keys.iter().enumerate() {
+            for (n, (key, free)) in keys.iter().enumerate() {
                 let key_name = format!("{name} key {}", n + 1);
                 let route = Route {
                     kind,
                     model: model.into(),
                     base: base.trim_end_matches('/').into(),
                     key: key.clone(),
+                    free: *free,
                     key_name: key_name.clone(),
                     voice: voice.into(),
                 };
+                // Every free voice comes before the first one that costs money.
+                let rank = if *free { rank } else { rank + 4 };
                 lanes.push((route, format!("{model} with {key_name}"), rank));
             }
         }
@@ -220,6 +226,7 @@ impl Voices {
         &self,
         reading: &mut Reading<S>,
         lang: &str,
+        meeting: &Meeting,
         interpreters: &Engine,
     ) -> anyhow::Result<Option<String>> {
         ensure!(self.enabled(), "no key for a voice is set up");
@@ -234,7 +241,8 @@ impl Voices {
                 let live = live_language(lang) && busy() < LEAVE_TO_INTERPRETERS;
                 // When a model fails with two keys, the keys are not the reason.
                 let works = slow.iter().filter(|m| **m == route.model).count() < 2;
-                works && (route.kind != Kind::Live || live)
+                let allowed = !(meeting.paid_only() && route.free);
+                allowed && works && (route.kind != Kind::Live || live)
             };
             let Some(turn) = self.pool.next(fits, &tried) else {
                 break;

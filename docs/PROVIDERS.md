@@ -43,11 +43,30 @@ OPENAI_API_KEY=backup-key
 
 - A new interpreter goes to the key with the least to do.
 - A key that is used up, refused or slow to answer rests for a while: a minute at first, longer each time, half an hour at most. When Google says that a limit counts by the day, that model rests with that key until midnight Pacific time, and when it counts by the minute, for one minute. The next key takes over in the middle of the meeting, with the words that were waiting.
-- When all keys of the first provider rest, the second one helps out. By default Gemini comes first and OpenAI second. `OTM_SPEECH=openai,gemini` and `OTM_TEXT=openai,gemini` change the order, and `OTM_SPEECH=gemini` uses Gemini alone.
+- When a key breaks under too much work, `otm` remembers how much it took and stays below that. Every ten minutes it tries one more.
+- When all keys of the first provider rest or are full, the second one helps out. By default Gemini comes first and OpenAI second. `OTM_SPEECH=openai,gemini` and `OTM_TEXT=openai,gemini` change the order, and `OTM_SPEECH=gemini` uses Gemini alone.
 
 The same goes for chat, notes and the voice of agents. The start of `otm` shows what it found, and `OTM_LOG=otm=debug` shows each change of keys. Only the number of a key is ever logged.
 
-Google counts limits per project, not per key, so several keys from one project do not add up. Check the terms of your provider before you combine free accounts, and remember that a backup with a paid key costs money.
+Google counts limits per project, not per key, so several keys from one project do not add up. Its terms also forbid getting around the limits, so check them before you combine free accounts.
+
+### Free and paid Gemini keys
+
+Put keys of projects with billing into `GEMINI_PAID_API_KEY`. They step in when the free ones rest or are full, so they cost money only then.
+
+Google's [terms](https://aistudio.google.com/docs/terms) allow only paid keys for people in the European Economic Area, Switzerland and the United Kingdom, and Google may use what goes through free keys to improve its products. When you open a server to the public, set:
+
+```sh
+OTM_PAID_ONLY_IN=EEA
+```
+
+As soon as somebody from there is in a meeting, that whole meeting uses paid keys only, for speech, chat, notes and the voice of agents. Without a paid key they still meet and chat, but nothing is translated. You can list countries yourself, such as `DE,FR,US`. A key in `OTM_SPEECH_KEY` or `OTM_TEXT_KEY` counts as free when it is for Gemini.
+
+`otm` learns the country from Cloudflare, so this needs `--tunnel`, `OTM_TUNNEL_TOKEN`, or `OTM_TRUST_PROXY` behind Cloudflare. A visitor whose country is unknown counts as one from the list.
+
+## Several meetings at once
+
+`OTM_MAX_SESSIONS` says how many interpreters may work at the same time. A meeting that is alone may use them all. When another one needs an interpreter and none is left, the meeting with the most gives one back, first of all one whose speaker is silent.
 
 `OTM_SPEECH_MODEL`, `OTM_SPEECH_URL` and `OTM_SPEECH_KEY` belong to the first provider in the list, and so do their `OTM_TEXT_` counterparts.
 

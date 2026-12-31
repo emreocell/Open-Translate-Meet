@@ -98,6 +98,7 @@ export default {
   interpretedFrom: (language) => `Şu dilden çevriliyor: ${language}`,
   interpreterFailed: 'Tercümana ulaşılamıyor. Yeniden deneniyor.',
   interpreterBusy: 'Bu sunucudaki bütün tercümanlar meşgul.',
+  interpreterUnavailable: 'Bu sunucuda, buradaki birinin bulunduğu ülke için tercüman yok.',
   screenOf: (name) => `${name} ekranını paylaşıyor`,
   alone: 'İlk gelen sensin.',
   pages: 'Katılımcı sayfaları',

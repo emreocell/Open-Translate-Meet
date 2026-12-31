@@ -102,6 +102,7 @@ export default {
   interpretedFrom: (language: string) => `Interpreted from ${language}`,
   interpreterFailed: 'The interpreter is unavailable. Trying again.',
   interpreterBusy: 'All interpreters on this server are busy.',
+  interpreterUnavailable: 'This server has no interpreter for the country somebody here is in.',
   screenOf: (name: string) => `Screen of ${name}`,
   alone: 'You are the first one here.',
   pages: 'Pages of participants',

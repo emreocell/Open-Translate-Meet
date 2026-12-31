@@ -20,7 +20,7 @@ use crate::audio::{FRAME_TICKS, Gate, SpeechDecoder, SpeechGate, VoiceIn, spawn_
 use crate::net::{MediaNet, Packet};
 use crate::say::Stop;
 use crate::text::TextEngine;
-use crate::translate::{self, Engine, Input, State, Target};
+use crate::translate::{self, Engine, Input, Meeting, State, Target};
 use crate::voice::Voices;
 use log::{Entry, Log};
 pub use moderation::BlockedDevice;
@@ -94,6 +94,8 @@ pub struct Heard {
 pub enum Control {
     Join {
         hello: Hello,
+        /// Only paid keys may work for this person
+        paid_only: bool,
         out: Outbox,
         reply: oneshot::Sender<(PeerId, u32)>,
     },
@@ -174,6 +176,7 @@ pub enum Control {
 pub struct Handle {
     pub control: mpsc::UnboundedSender<Control>,
     pub log: Arc<Log>,
+    pub meeting: Arc<Meeting>,
 }
 
 struct Seat {
@@ -221,6 +224,7 @@ struct Member {
     /// Hash of the browser's name for itself
     device: Option<String>,
     weak: bool,
+    paid_only: bool,
     link: Link,
     speech: Speech,
     layers: [Option<Instant>; 3],
@@ -332,6 +336,7 @@ impl Member {
 
 pub struct Room {
     ctx: Arc<Context>,
+    meeting: Arc<Meeting>,
     keeper: Arc<dyn Keeper>,
     rules: Rules,
     control: mpsc::UnboundedSender<Control>,
@@ -367,9 +372,11 @@ impl Room {
         let handle = Handle {
             control: control.clone(),
             log: log.clone(),
+            meeting: Arc::default(),
         };
         let room = Room {
             ctx,
+            meeting: handle.meeting.clone(),
             keeper,
             rules,
             control,
@@ -506,8 +513,13 @@ impl Room {
 
     fn control(&mut self, message: Control) {
         match message {
-            Control::Join { hello, out, reply } => {
-                let seat = self.join(hello, out);
+            Control::Join {
+                hello,
+                paid_only,
+                out,
+                reply,
+            } => {
+                let seat = self.join(hello, paid_only, out);
                 let _ = reply.send(seat);
             }
             Control::Client { id, seat, message } => {
@@ -607,7 +619,7 @@ impl Room {
         }
     }
 
-    fn join(&mut self, hello: Hello, out: Outbox) -> (PeerId, u32) {
+    fn join(&mut self, hello: Hello, paid_only: bool, out: Outbox) -> (PeerId, u32) {
         self.next_seat += 1;
         let number = self.next_seat;
         if let Some(token) = hello.resume.as_deref()
@@ -616,6 +628,7 @@ impl Room {
             )
         {
             let id = member.id;
+            member.paid_only = paid_only;
             let seat = member.seat().expect("only browsers can resume");
             let _ = seat.out.try_send(encode(&ServerMessage::Removed {
                 reason: Refusal::Elsewhere,
@@ -673,6 +686,7 @@ impl Room {
             granted: vec![],
             device,
             weak: false,
+            paid_only,
             link: Link::Browser(Box::new(Seat {
                 out,
                 peer: None,
@@ -767,6 +781,7 @@ impl Room {
             granted: vec![],
             device: None,
             weak: false,
+            paid_only: false,
             link: Link::Agent {
                 hears,
                 stop,
@@ -911,6 +926,12 @@ impl Room {
     /// Recomputes who needs which streams and translations.
     fn refresh(&mut self) {
         self.watch_door();
+        let paid_only = self.members.iter().any(|m| m.seated() && m.paid_only);
+        if self.meeting.set_paid_only(paid_only) {
+            // The next words go to interpreters that may work for everybody here.
+            let everybody = self.members.iter_mut();
+            everybody.for_each(|m| m.speech.sessions.clear());
+        }
         let engine = &self.ctx.speech;
         let mut plans = Vec::new();
         if engine.enabled() {
@@ -1215,8 +1236,9 @@ impl Room {
             for lang in langs {
                 let (ctx, control, text) =
                     (self.ctx.clone(), self.control.clone(), chat.text.clone());
+                let meeting = self.meeting.clone();
                 tokio::spawn(async move {
-                    match ctx.text.translate(&text, lang).await {
+                    match ctx.text.translate(&meeting, &text, lang).await {
                         Ok(text) => {
                             let lang = lang.to_string();
                             let _ = control.send(Control::ChatTranslated {
@@ -1254,11 +1276,12 @@ impl Room {
             text.push_str(&format!("{} (chat): {}\n", chat.name, chat.text));
         }
         let (ctx, control) = (self.ctx.clone(), self.control.clone());
+        let meeting = self.meeting.clone();
         tokio::spawn(async move {
             let result = if text.is_empty() {
                 Err("empty".to_string())
             } else {
-                ctx.text.notes(&text, lang).await.map_err(|e| {
+                ctx.text.notes(&meeting, &text, lang).await.map_err(|e| {
                     tracing::warn!("meeting notes: {e:#}");
                     "failed".to_string()
                 })
@@ -1428,7 +1451,7 @@ impl Room {
 
     /// Sends speech to the sessions that need it. Silence stays here.
     fn feed(&mut self, index: usize, gate: Gate, pcm: Arc<[i16]>) {
-        let engine = &self.ctx.speech;
+        let (engine, meeting) = (&self.ctx.speech, &self.meeting);
         let member = &mut self.members[index];
         let id = member.id;
         let speech = &mut member.speech;
@@ -1442,10 +1465,9 @@ impl Room {
             Gate::JustClosed => speech.pause(),
             Gate::Opened | Gate::Open => {
                 for target in &speech.targets {
-                    let session = speech
-                        .sessions
-                        .entry(target.clone())
-                        .or_insert_with(|| open_session(engine, &self.control, id, target.clone()));
+                    let session = speech.sessions.entry(target.clone()).or_insert_with(|| {
+                        open_session(engine, meeting, &self.control, id, target.clone())
+                    });
                     for early in &speech.preroll {
                         let _ = session.input.try_send(Input::Audio(early.clone()));
                     }
@@ -1792,6 +1814,7 @@ fn member_heard_differs(member: &Member) -> bool {
 
 fn open_session(
     engine: &Engine,
+    meeting: &Arc<Meeting>,
     control: &mpsc::UnboundedSender<Control>,
     speaker: PeerId,
     target: Target,
@@ -1815,7 +1838,7 @@ fn open_session(
     };
     let control = control.clone();
     let key = target.clone();
-    let input = engine.open(target, move |event| {
+    let input = engine.open(meeting, target, move |event| {
         let _ = control.send(Control::Speech {
             speaker,
             target: key.clone(),

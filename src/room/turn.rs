@@ -393,6 +393,7 @@ mod tests {
         };
         Room {
             ctx: Arc::new(ctx),
+            meeting: Arc::default(),
             keeper: Arc::new(Nobody),
             rules: Rules {
                 id: "a".into(),
@@ -431,7 +432,7 @@ mod tests {
         let mut room = room().await;
         let hello = serde_json::json!({ "name": "Ada", "lang": "en" });
         let (out, _messages) = mpsc::channel(64);
-        let (ada, _) = room.join(serde_json::from_value(hello).unwrap(), out);
+        let (ada, _) = room.join(serde_json::from_value(hello).unwrap(), false, out);
         let (stop, mut stops) = mpsc::unbounded_channel();
         let mut agent = |name: &str| {
             let joined = room.join_agent(name.into(), "en", None, stop.clone());

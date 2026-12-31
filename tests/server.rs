@@ -14,6 +14,7 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -730,6 +731,109 @@ async fn another_key_takes_over_when_one_is_spent() {
     assert_eq!(line["text"], "Good morning");
     assert_eq!(seen.recv().await.unwrap()["key"], SPENT);
     assert_eq!(seen.recv().await.unwrap()["key"], "good-test-key");
+}
+
+/// Somebody joins who listens in Turkish, from this country.
+async fn arrive_from(server: &Server, room: &str, country: &str) -> Socket {
+    let url = format!("ws://{}/api/rooms/{room}/ws", server.addr);
+    let mut request = url.into_client_request().unwrap();
+    let headers = request.headers_mut();
+    headers.insert("cf-ipcountry", country.parse().unwrap());
+    let mut bora = Socket(tokio_tungstenite::connect_async(request).await.unwrap().0);
+    bora.send(json!({ "type": "join", "name": "Bora", "lang": "tr", "captions": true }))
+        .await;
+    bora.wait_for("welcome").await;
+    bora
+}
+
+/// The same in a meeting where somebody speaks English
+async fn listen_from(server: &Server, country: &str) -> (Socket, Socket) {
+    let room = server.create(json!({})).await;
+    let bora = arrive_from(server, &room.id, country).await;
+    let mut speaker = server
+        .bot(&room.id, json!({ "name": "Speaker", "language": "en" }))
+        .await;
+    for frame in speech() {
+        speaker.0.send(frame).await.unwrap();
+    }
+    (bora, speaker)
+}
+
+#[tokio::test]
+async fn some_countries_only_get_paid_keys() {
+    let (url, mut seen) = fake_gemini().await;
+    let settings = [
+        ("GEMINI_API_KEY", "free-test-key"),
+        ("OTM_SPEECH_URL", url.as_str()),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+        ("OTM_TRUST_PROXY", "true"),
+        ("OTM_PAID_ONLY_IN", "EEA"),
+        ("GEMINI_PAID_API_KEY", "paid-test-key"),
+    ];
+    let live = |m: &Value| m["type"] == "interpreter" && m["state"] == "live";
+    let server = Server::start(&settings).await;
+    for (country, key) in [("TR", "free-test-key"), ("DE", "paid-test-key")] {
+        let (mut bora, _speaker) = listen_from(&server, country).await;
+        bora.wait(live).await;
+        assert_eq!(seen.recv().await.unwrap()["key"], key, "{country}");
+        assert!(seen.recv().await.unwrap().get("setup").is_some());
+    }
+
+    // One person from there is enough, also when they come later.
+    let room = server.create(json!({})).await;
+    let mut bora = arrive_from(&server, &room.id, "TR").await;
+    let hello = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, hello).await;
+    for (country, key) in [("TR", "free-test-key"), ("DE", "paid-test-key")] {
+        let _guest = arrive_from(&server, &room.id, country).await;
+        for frame in speech() {
+            speaker.0.send(frame).await.unwrap();
+        }
+        bora.wait(live).await;
+        assert_eq!(seen.recv().await.unwrap()["key"], key, "{country}");
+        assert!(seen.recv().await.unwrap().get("setup").is_some());
+    }
+
+    // Without a paid key people there still meet. They only have no interpreter, and learn it.
+    let server = Server::start(&settings[..5]).await;
+    let (mut bora, _speaker) = listen_from(&server, "DE").await;
+    bora.wait(|m| m["type"] == "interpreter" && m["state"] == "unavailable")
+        .await;
+    assert!(seen.try_recv().is_err(), "nothing went to the free key");
+}
+
+#[tokio::test]
+async fn a_second_meeting_gets_an_interpreter_when_the_first_holds_them_all() {
+    let (url, _seen) = fake_gemini().await;
+    let server = Server::start(&[
+        ("GEMINI_API_KEY", "gemini-test-key"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+        ("OTM_MAX_SESSIONS", "2"),
+    ])
+    .await;
+    let live = |m: &Value| m["type"] == "interpreter" && m["state"] == "live";
+    let first = server.create(json!({})).await;
+    let mut listeners = Vec::new();
+    for lang in ["tr", "es"] {
+        let hello = json!({ "name": lang, "lang": lang });
+        let mut listener = server.join(&first.id, hello).await;
+        listener.wait_for("welcome").await;
+        listeners.push(listener);
+    }
+    let hello = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&first.id, hello).await;
+    for frame in speech() {
+        speaker.0.send(frame).await.unwrap();
+    }
+    for listener in &mut listeners {
+        listener.wait(live).await;
+    }
+    let (mut bora, _speaker) = listen_from(&server, "TR").await;
+    let state = bora
+        .wait(|m| m["type"] == "interpreter" && m["state"] != "connecting" && !m["state"].is_null())
+        .await;
+    assert_eq!(state["state"], "live");
 }
 
 #[tokio::test]

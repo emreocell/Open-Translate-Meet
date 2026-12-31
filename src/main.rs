@@ -153,6 +153,12 @@ fn greet(
     } else {
         println!("  Speech    off. Run `otm setup` to add a key");
     }
+    if speech.enabled() && !config.paid_only_in.is_empty() && !speech.has_paid() {
+        println!(
+            "            and off for {}: no paid key",
+            config.paid_only_in.join(", ")
+        );
+    }
     if config.stun().is_some() {
         match external {
             Some(addr) => println!("  Router    lets sound and pictures through at {addr}"),

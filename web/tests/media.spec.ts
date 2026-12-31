@@ -120,6 +120,12 @@ test('everything on a phone is large enough for a finger', async ({ browser, pag
     [844, 390],
   ] as const) {
     const bora = await phone(browser, { width, height })
+    // Real devices have long names, which must not widen the dialog.
+    await bora.addInitScript(() => {
+      const label = 'LS24DG30X (High Definition Audio) at the other end of the desk'
+      const get = () => label
+      Object.defineProperty(MediaDeviceInfo.prototype, 'label', { get })
+    })
     // Growing menus are smaller than they will be.
     await bora.emulateMedia({ reducedMotion: 'reduce' })
     await bora.goto(url)

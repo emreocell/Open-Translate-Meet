@@ -18,7 +18,7 @@ export interface Blocked {
   name: string
 }
 export type Quality = 'off' | 'low' | 'medium' | 'high'
-export type InterpreterState = 'connecting' | 'live' | 'failed' | 'busy'
+export type InterpreterState = 'connecting' | 'live' | 'failed' | 'busy' | 'unavailable'
 export type Refusal =
   | 'notFound'
   | 'locked'

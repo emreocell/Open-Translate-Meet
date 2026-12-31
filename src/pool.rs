@@ -8,6 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::time::Instant;
 
+/// After this long, a lane that was too full gets one more piece of work.
+const GROWS: Duration = Duration::from_secs(600);
+
 pub struct Pool<T> {
     lanes: Vec<Lane<T>>,
 }
@@ -27,6 +30,8 @@ struct Load {
     last: Option<Instant>,
     rests_until: Option<Instant>,
     failures: u32,
+    /// How much work at once was still fine when more was refused, and when that was
+    most: Option<(usize, Instant)>,
     /// Rests because its limit is used up or its key was refused, so asking again is pointless
     spent: bool,
 }
@@ -112,6 +117,16 @@ fn until_reset(now: SystemTime) -> Duration {
     Duration::from_secs(DAY - (now + DAY - 8 * 3600) % DAY)
 }
 
+impl Load {
+    /// What one more piece would probably break. A limit can grow, so it is tested again bit by bit.
+    fn is_full(&self, now: Instant) -> bool {
+        self.most.is_some_and(|(most, since)| {
+            let more = (now - since).as_secs() / GROWS.as_secs();
+            self.busy >= most + more as usize
+        })
+    }
+}
+
 impl<T> Pool<T> {
     /// Takes what to work with, its name for the log, and its rank.
     pub fn new(lanes: impl IntoIterator<Item = (T, String, usize)>) -> Arc<Self> {
@@ -177,12 +192,14 @@ impl<T> Pool<T> {
     fn best(&self, fits: impl Fn(&T) -> bool, tried: &[usize]) -> Option<usize> {
         let now = Instant::now();
         let candidates = self.lanes.iter().enumerate();
+        // One that is full only gets more when all are, also those of the next rank.
         let ((rests_until, ..), at) = candidates
             .filter(|(at, lane)| fits(&lane.with) && !tried.contains(at))
             .map(|(at, lane)| {
                 let load = lane.load.lock().unwrap();
                 let rests_until = load.rests_until.filter(|until| *until > now);
-                ((rests_until, lane.rank, load.busy, load.last), at)
+                let full = load.is_full(now);
+                ((rests_until, full, lane.rank, load.busy, load.last), at)
             })
             .min()?;
         (rests_until.is_none() || tried.is_empty()).then_some(at)
@@ -222,7 +239,14 @@ impl<T> Turn<T> {
 
     pub fn failed_with(&self, trouble: Trouble) {
         let mut load = self.pool.lanes[self.at].load.lock().unwrap();
-        load.rests_until = Some(Instant::now() + trouble.rest(load.failures));
+        let now = Instant::now();
+        // When a lane breaks, all its work fails one after the other. Only the first one tells how
+        // much was too much.
+        let first = load.rests_until.is_none_or(|until| until <= now);
+        if first && load.busy > 1 && matches!(trouble, Trouble::Quota | Trouble::Minute) {
+            load.most = Some((load.busy - 1, now));
+        }
+        load.rests_until = Some(now + trouble.rest(load.failures));
         load.failures += 1;
         load.spent = trouble != Trouble::Other;
     }
@@ -275,6 +299,28 @@ mod tests {
         turn.failed("provider answered HTTP 429 Too Many Requests");
         tokio::time::advance(Duration::from_secs(61)).await;
         assert_eq!(pool.next(any, &[]).unwrap().at, 1, "rests longer now");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_is_not_filled_beyond_what_it_took_before() {
+        let pool = pool(&[0, 1]);
+        let mut held: Vec<_> = (0..3).map(|_| pool.next(any, &[]).unwrap()).collect();
+        assert!(held.iter().all(|t| t.at == 0), "the second only helps out");
+        for turn in held.drain(..) {
+            turn.failed("429 limit: 20000, tokens per minute");
+        }
+        tokio::time::advance(Duration::from_secs(61)).await;
+        let mut at = || {
+            held.push(pool.next(any, &[]).unwrap());
+            held.last().unwrap().at
+        };
+        assert_eq!([at(), at(), at(), at()], [0, 0, 1, 1], "two were fine");
+        tokio::time::advance(GROWS).await;
+        assert_eq!(
+            [at(), at()],
+            [0, 1],
+            "one more, to see whether that works now"
+        );
     }
 
     #[tokio::test(start_paused = true)]
