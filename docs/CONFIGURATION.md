@@ -54,6 +54,8 @@ A setting can come from three places. The first one that has it wins:
 | --- | --- | --- |
 | `OTM_CREATE_KEY` | | Passphrase for starting a meeting. Guests with a link never need it. |
 | `OTM_API_KEY` | | Master key for the API, MCP and bots. Keys made inside a meeting work without it. |
+| `OTM_ADMIN_KEY` | | Turns on [`/api/admin`](#keys-while-the-server-runs), which shows how busy the server is and changes its Gemini keys. |
+| `OTM_BOOKING_URL` | | Page where people can book a meeting with you. Puts a button on the start page. |
 | `OTM_EMBED_ORIGINS` | | Sites that may embed meetings, separated by commas. |
 | `OTM_MAX_PARTICIPANTS` | `50` | People in one room. |
 | `OTM_ROOM_TTL_HOURS` | `72` | How long an empty room stays available. |
@@ -62,6 +64,18 @@ A setting can come from three places. The first one that has it wins:
 | `OTM_DATA_DIR` | `data` | Certificates and the list of rooms. |
 
 `OTM_LOG` sets what is logged, for example `OTM_LOG=otm=debug`.
+
+## Keys while the server runs
+
+With `OTM_ADMIN_KEY` set, send it as `Authorization: Bearer ...`:
+
+| Request | |
+| --- | --- |
+| `GET /api/admin` | How many people are in each meeting, and how each Gemini key does. Of a key you only see the last four characters. |
+| `POST /api/admin/keys` | Adds a key: `{"key": "...", "paid": false}`. |
+| `DELETE /api/admin/keys/{id}` | Removes the key with this `id` from the list above. |
+
+Meetings go on, and the next words use the new keys. After the first change the keys live in `data/keys.json`, and those in the settings no longer count. Delete that file and restart to go back to them.
 
 ## What is stored
 

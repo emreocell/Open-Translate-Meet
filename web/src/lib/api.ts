@@ -10,6 +10,8 @@ export interface ServerConfig {
   stun: string | null
   /** Where guests reach the server while it is shared through a tunnel or Tailscale */
   address: string | null
+  /** Page where people book a meeting with whoever runs this server */
+  booking: string | null
 }
 
 export interface Preview {

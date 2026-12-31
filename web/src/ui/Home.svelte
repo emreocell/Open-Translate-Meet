@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowRight, History, SlidersHorizontal, Video, X } from '@lucide/svelte'
+  import { ArrowRight, CalendarDays, History, SlidersHorizontal, Video, X } from '@lucide/svelte'
   import { createRoom, roomIdFrom, type ApiError, type ServerConfig } from '../lib/api'
   import { i18n } from '../lib/i18n.svelte'
   import { route } from '../lib/route.svelte'
@@ -132,36 +132,45 @@
         </form>
       </div>
 
-      {#if ownRooms.length}
-        <Menu label={i18n.m.yourMeetings} menu={false} class="button small own" hint={false}>
-          {#snippet trigger()}<History size={17} />{i18n.m.yourMeetings}{/snippet}
-          {#snippet children()}
-            <ul>
-              {#each ownRooms as room (room.id)}
-                <li>
-                  <a
-                    href="/r/{room.id}"
-                    onclick={(e) => {
-                      e.preventDefault()
-                      route.go(`/r/${room.id}`)
-                    }}
-                  >
-                    <span>{room.name || room.id}</span>
-                    <ArrowRight size={16} />
-                  </a>
-                  <button
-                    class="icon-button"
-                    aria-label="{i18n.m.forget} {room.name || room.id}"
-                    data-tip={i18n.m.forget}
-                    onclick={() => forgetRoom(room.id)}
-                  >
-                    <X size={17} />
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          {/snippet}
-        </Menu>
+      {#if ownRooms.length || config.booking}
+        <div class="more">
+          {#if config.booking}
+            <a class="button small own" href={config.booking}>
+              <CalendarDays size={17} />{i18n.m.book}
+            </a>
+          {/if}
+          {#if ownRooms.length}
+            <Menu label={i18n.m.yourMeetings} menu={false} class="button small own" hint={false}>
+              {#snippet trigger()}<History size={17} />{i18n.m.yourMeetings}{/snippet}
+              {#snippet children()}
+                <ul>
+                  {#each ownRooms as room (room.id)}
+                    <li>
+                      <a
+                        href="/r/{room.id}"
+                        onclick={(e) => {
+                          e.preventDefault()
+                          route.go(`/r/${room.id}`)
+                        }}
+                      >
+                        <span>{room.name || room.id}</span>
+                        <ArrowRight size={16} />
+                      </a>
+                      <button
+                        class="icon-button"
+                        aria-label="{i18n.m.forget} {room.name || room.id}"
+                        data-tip={i18n.m.forget}
+                        onclick={() => forgetRoom(room.id)}
+                      >
+                        <X size={17} />
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              {/snippet}
+            </Menu>
+          {/if}
+        </div>
       {/if}
     </section>
     <div class="show"><Interpretation /></div>
@@ -223,6 +232,11 @@
   form {
     display: grid;
     gap: 0.625rem;
+  }
+  .more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
   .row {
     display: flex;

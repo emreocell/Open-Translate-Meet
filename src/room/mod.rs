@@ -8,7 +8,7 @@ pub mod protocol;
 mod turn;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::Utf8Bytes;
@@ -17,6 +17,7 @@ use str0m::media::MediaData;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::audio::{FRAME_TICKS, Gate, SpeechDecoder, SpeechGate, VoiceIn, spawn_voice};
+use crate::config::Config;
 use crate::net::{MediaNet, Packet};
 use crate::say::Stop;
 use crate::text::TextEngine;
@@ -52,11 +53,45 @@ const LAG: Duration = Duration::from_secs(10);
 
 pub struct Context {
     pub net: Arc<MediaNet>,
+    ai: RwLock<Arc<Ai>>,
+    pub max_participants: usize,
+}
+
+/// Everything that works with keys. New keys mean a new one of these, and work that already runs
+/// goes on with the old one.
+pub struct Ai {
     pub speech: Engine,
     pub text: TextEngine,
     /// Speaks for agents that only write
     pub voices: Voices,
-    pub max_participants: usize,
+}
+
+impl Ai {
+    pub fn new(config: &Config) -> anyhow::Result<Self> {
+        Ok(Self {
+            speech: Engine::new(config)?,
+            text: TextEngine::new(config)?,
+            voices: Voices::new(config)?,
+        })
+    }
+}
+
+impl Context {
+    pub fn new(net: Arc<MediaNet>, ai: Ai, max_participants: usize) -> Self {
+        Self {
+            net,
+            ai: RwLock::new(Arc::new(ai)),
+            max_participants,
+        }
+    }
+
+    pub fn ai(&self) -> Arc<Ai> {
+        self.ai.read().unwrap().clone()
+    }
+
+    pub fn replace_ai(&self, ai: Ai) {
+        *self.ai.write().unwrap() = Arc::new(ai);
+    }
 }
 
 /// Settings that outlive the meeting.
@@ -147,6 +182,8 @@ pub enum Control {
     LeaveAgent {
         id: PeerId,
     },
+    /// The server works with other keys now
+    NewKeys,
     Speech {
         speaker: PeerId,
         target: Target,
@@ -580,6 +617,12 @@ impl Room {
                 reply,
             } => self.ask_look(agent, who, screen, reply),
             Control::LeaveAgent { id } => self.remove(id),
+            Control::NewKeys => {
+                // The next words go to interpreters with the new ones.
+                let everybody = self.members.iter_mut();
+                everybody.for_each(|m| m.speech.sessions.clear());
+                self.refresh();
+            }
             Control::Speech {
                 speaker,
                 target,
@@ -827,7 +870,7 @@ impl Room {
             .and_then(Member::seat)
             .map(|s| s.resume.clone());
         if let Some(resume) = resume {
-            let speech = &self.ctx.speech;
+            let ai = self.ctx.ai();
             let message = ServerMessage::Welcome {
                 id,
                 resume,
@@ -841,9 +884,9 @@ impl Room {
                 lines: self.lines.iter().rev().take(200).rev().cloned().collect(),
                 chat: self.chat.iter().cloned().collect(),
                 features: Features {
-                    speech: speech.enabled(),
-                    transcripts: speech.transcribes(),
-                    text: self.ctx.text.enabled(),
+                    speech: ai.speech.enabled(),
+                    transcripts: ai.speech.transcribes(),
+                    text: ai.text.enabled(),
                 },
                 knocking,
                 blocked,
@@ -932,7 +975,8 @@ impl Room {
             let everybody = self.members.iter_mut();
             everybody.for_each(|m| m.speech.sessions.clear());
         }
-        let engine = &self.ctx.speech;
+        let ai = self.ctx.ai();
+        let engine = &ai.speech;
         let mut plans = Vec::new();
         if engine.enabled() {
             let lines_wanted = self
@@ -989,7 +1033,7 @@ impl Room {
                 wanted.push((other.id, Track::Screen));
                 wanted.push((other.id, Track::ScreenAudio));
             }
-            if self.ctx.speech.enabled() && me.needs_interpreter(other) {
+            if self.ctx.ai().speech.enabled() && me.needs_interpreter(other) {
                 wanted.push((other.id, Track::Interpreter));
             }
         }
@@ -1223,7 +1267,7 @@ impl Room {
             name: chat.name.clone(),
             text: chat.text.clone(),
         });
-        if self.ctx.text.enabled() {
+        if self.ctx.ai().text.enabled() {
             let mut langs: Vec<&'static str> = self
                 .members
                 .iter()
@@ -1238,7 +1282,7 @@ impl Room {
                     (self.ctx.clone(), self.control.clone(), chat.text.clone());
                 let meeting = self.meeting.clone();
                 tokio::spawn(async move {
-                    match ctx.text.translate(&meeting, &text, lang).await {
+                    match ctx.ai().text.translate(&meeting, &text, lang).await {
                         Ok(text) => {
                             let lang = lang.to_string();
                             let _ = control.send(Control::ChatTranslated {
@@ -1281,10 +1325,14 @@ impl Room {
             let result = if text.is_empty() {
                 Err("empty".to_string())
             } else {
-                ctx.text.notes(&meeting, &text, lang).await.map_err(|e| {
-                    tracing::warn!("meeting notes: {e:#}");
-                    "failed".to_string()
-                })
+                ctx.ai()
+                    .text
+                    .notes(&meeting, &text, lang)
+                    .await
+                    .map_err(|e| {
+                        tracing::warn!("meeting notes: {e:#}");
+                        "failed".to_string()
+                    })
             };
             let _ = control.send(Control::Notes { to: id, result });
         });
@@ -1404,7 +1452,7 @@ impl Room {
         if track != Track::Mic {
             return;
         }
-        let rate = self.ctx.speech.rate;
+        let rate = self.ctx.ai().speech.rate;
         let listening = self
             .members
             .iter()
@@ -1451,7 +1499,8 @@ impl Room {
 
     /// Sends speech to the sessions that need it. Silence stays here.
     fn feed(&mut self, index: usize, gate: Gate, pcm: Arc<[i16]>) {
-        let (engine, meeting) = (&self.ctx.speech, &self.meeting);
+        let ai = self.ctx.ai();
+        let (engine, meeting) = (&ai.speech, &self.meeting);
         let member = &mut self.members[index];
         let id = member.id;
         let speech = &mut member.speech;

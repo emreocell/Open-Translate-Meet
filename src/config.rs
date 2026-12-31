@@ -205,6 +205,15 @@ pub struct Config {
     #[arg(long, env = "OTM_API_KEY", hide_env_values = true)]
     pub api_key: Option<String>,
 
+    /// Key that shows how busy the server is and changes its Gemini keys, over /api/admin. Leave it
+    /// out to turn that off
+    #[arg(long, env = "OTM_ADMIN_KEY", hide_env_values = true)]
+    pub admin_key: Option<String>,
+
+    /// Page where people can book a meeting with you. Puts a button on the start page
+    #[arg(long, env = "OTM_BOOKING_URL")]
+    pub booking_url: Option<String>,
+
     /// Sites allowed to embed meetings, separated by commas. Use * for any site
     #[arg(long, env = "OTM_EMBED_ORIGINS", value_delimiter = ',')]
     pub embed_origins: Vec<String>,
@@ -308,6 +317,8 @@ impl Config {
             &mut self.text_key,
             &mut self.create_key,
             &mut self.api_key,
+            &mut self.admin_key,
+            &mut self.booking_url,
         ] {
             if value.as_ref().is_some_and(|v| v.trim().is_empty()) {
                 *value = None;

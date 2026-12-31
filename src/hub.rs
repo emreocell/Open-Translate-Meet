@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::admin::Keys;
 use crate::audio::VoiceIn;
 use crate::config::{Config, write_private};
 use crate::room::protocol::{Allowed, Person, Refusal, language};
@@ -69,6 +70,7 @@ impl Drop for Agent {
 pub struct Hub {
     pub ctx: Arc<Context>,
     pub config: Config,
+    pub keys: Keys,
     /// Where guests reach this server while it is shared
     pub address: Arc<OnceLock<String>>,
     file: PathBuf,
@@ -158,6 +160,7 @@ impl Hub {
             .collect();
         let hub = Arc::new(Self {
             ctx: Arc::new(ctx),
+            keys: Keys::new(&config),
             config,
             address,
             file,
@@ -271,6 +274,14 @@ impl Hub {
             running.map(|(id, _)| id.clone()).collect()
         };
         ids.iter().filter_map(|id| self.preview(id)).collect()
+    }
+
+    /// Says something to every meeting that runs.
+    pub fn tell_all(&self, what: impl Fn() -> Control) {
+        let rooms = self.rooms.lock().unwrap();
+        for handle in rooms.values().filter_map(|e| e.handle.as_ref()) {
+            let _ = handle.control.send(what());
+        }
     }
 
     /// Returns the running room, starting it when needed.

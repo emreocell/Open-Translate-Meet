@@ -20,7 +20,7 @@ use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 use crate::config::{Config, SpeechProvider};
-use crate::pool::{Pool, Trouble, Turn};
+use crate::pool::{LaneState, Pool, Trouble, Turn};
 pub use slots::Meeting;
 use slots::{Slot, Slots};
 
@@ -200,6 +200,10 @@ impl Engine {
     /// Whether people can be interpreted for whom free keys may not be used
     pub fn has_paid(&self) -> bool {
         self.pool.iter().any(|d| !d.free())
+    }
+
+    pub fn lane(&self, key: &str) -> Option<LaneState> {
+        self.pool.state(key)
     }
 
     /// Sessions that run on a key now

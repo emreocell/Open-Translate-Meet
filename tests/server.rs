@@ -803,6 +803,84 @@ async fn some_countries_only_get_paid_keys() {
 }
 
 #[tokio::test]
+async fn keys_can_be_changed_while_people_talk() {
+    let (url, mut seen) = fake_gemini().await;
+    let settings = [
+        ("GEMINI_API_KEY", SPENT),
+        ("OTM_ADMIN_KEY", "test-admin-key"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+    ];
+    let server = Server::start(&settings).await;
+    let ask = |method: reqwest::Method, path: &str, key: &str| {
+        let url = server.url(&format!("/api/admin{path}"));
+        http().request(method, url).bearer_auth(key)
+    };
+    let (get, post) = (reqwest::Method::GET, reqwest::Method::POST);
+    // The master key opens meetings, not this.
+    for key in ["", "wrong", MASTER] {
+        let answer = ask(get.clone(), "", key).send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+        let new = json!({ "key": "good-test-key" });
+        let answer = ask(post.clone(), "/keys", key).json(&new).send().await;
+        assert_eq!(answer.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let (mut bora, mut speaker) = listen_from(&server, "TR").await;
+    bora.wait(|m| m["type"] == "interpreter" && m["state"] == "failed")
+        .await;
+    let status = ask(get.clone(), "", "test-admin-key").send().await.unwrap();
+    let status: Value = status.json().await.unwrap();
+    assert_eq!(status["meetings"], json!([2]));
+    assert_eq!(status["keys"][0]["end"], SPENT[SPENT.len() - 4..]);
+    assert_eq!(status["keys"][0]["speech"]["spent"], true);
+    assert!(!status.to_string().contains(SPENT), "keys never come out");
+
+    for (key, expected) in [
+        ("good-test-key", StatusCode::NO_CONTENT),
+        ("good-test-key", StatusCode::CONFLICT),
+        ("one-key,another-key", StatusCode::BAD_REQUEST),
+    ] {
+        let new = ask(post.clone(), "/keys", "test-admin-key").json(&json!({ "key": key }));
+        assert_eq!(new.send().await.unwrap().status(), expected, "{key}");
+    }
+    let gone = format!("/keys/{}", status["keys"][0]["id"].as_str().unwrap());
+    for expected in [StatusCode::NO_CONTENT, StatusCode::NOT_FOUND] {
+        let answer = ask(reqwest::Method::DELETE, &gone, "test-admin-key").send();
+        assert_eq!(answer.await.unwrap().status(), expected);
+    }
+
+    // The same meeting goes on with the new key.
+    for frame in speech() {
+        speaker.0.send(frame).await.unwrap();
+    }
+    bora.wait(|m| m["type"] == "line" && m["translations"]["tr"] == "Günaydın")
+        .await;
+    let mut last = Value::Null;
+    while let Ok(request) = seen.try_recv() {
+        if request["key"].is_string() {
+            last = request["key"].clone();
+        }
+    }
+    assert_eq!(last, "good-test-key");
+
+    // The next start finds the new keys, not the ones from the settings.
+    let data = server.data.to_str().unwrap();
+    let mut settings = settings.to_vec();
+    settings.push(("OTM_DATA_DIR", data));
+    let again = Server::start(&settings).await;
+    let status = http().get(again.url("/api/admin"));
+    let status = status.bearer_auth("test-admin-key").send().await.unwrap();
+    let status: Value = status.json().await.unwrap();
+    assert_eq!(status["keys"].as_array().unwrap().len(), 1);
+    assert_eq!(status["keys"][0]["end"], "-key");
+
+    let closed = Server::start(&[]).await;
+    let answer = http().get(closed.url("/api/admin")).bearer_auth("").send();
+    assert_eq!(answer.await.unwrap().status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn a_second_meeting_gets_an_interpreter_when_the_first_holds_them_all() {
     let (url, _seen) = fake_gemini().await;
     let server = Server::start(&[

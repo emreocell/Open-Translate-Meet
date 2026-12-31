@@ -16,6 +16,7 @@ export default {
   join: 'Join',
   badLink: 'That is not a meeting link. Codes look like abc-defg-hij.',
   yourMeetings: 'Your meetings',
+  book: 'Book a time with me',
   forget: 'Forget',
   appLanguage: 'Language of the app',
   look: 'Appearance',

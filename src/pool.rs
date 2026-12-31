@@ -36,6 +36,18 @@ struct Load {
     spent: bool,
 }
 
+/// For whoever runs the server
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct LaneState {
+    busy: usize,
+    /// Seconds until it is used again
+    rests: Option<u64>,
+    /// Rests because its limit is used up or the provider refused it
+    spent: bool,
+    /// How much work at once it took before one more was refused
+    most: Option<usize>,
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Trouble {
     /// The limit of the key is used up
@@ -181,6 +193,25 @@ impl<T> Pool<T> {
             until.map(|until| until - now)
         });
         lanes.collect::<Option<Vec<_>>>()?.into_iter().min()
+    }
+
+    /// How the lane with this name does
+    pub fn state(&self, name: &str) -> Option<LaneState> {
+        let load = self
+            .lanes
+            .iter()
+            .find(|l| l.name == name)?
+            .load
+            .lock()
+            .unwrap();
+        let now = Instant::now();
+        let rests = load.rests_until.filter(|until| *until > now);
+        Some(LaneState {
+            busy: load.busy,
+            rests: rests.map(|until| (until - now).as_secs()),
+            spent: load.spent && rests.is_some(),
+            most: load.most.map(|(most, _)| most),
+        })
     }
 
     /// Pieces of work that run on the lane with this name

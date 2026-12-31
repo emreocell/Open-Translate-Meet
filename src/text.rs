@@ -7,7 +7,7 @@ use anyhow::{Context, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::config::{Config, TextProvider};
-use crate::pool::Pool;
+use crate::pool::{LaneState, Pool};
 use crate::translate::Meeting;
 
 const GEMINI: &str = "https://generativelanguage.googleapis.com";
@@ -82,6 +82,10 @@ impl TextEngine {
 
     pub fn enabled(&self) -> bool {
         !self.writers.is_empty()
+    }
+
+    pub fn lane(&self, key: &str) -> Option<LaneState> {
+        self.writers.state(key)
     }
 
     pub async fn translate(

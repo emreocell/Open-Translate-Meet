@@ -220,9 +220,10 @@ impl Owner {
 
     /// Returns when the last word has been played.
     async fn aloud(&self, reading: &mut Reading<Aloud<'_>>) -> anyhow::Result<Option<String>> {
-        let voices = &self.ctx.voices;
-        let route = voices
-            .speak(reading, self.lang, &self.handle.meeting, &self.ctx.speech)
+        let ai = self.ctx.ai();
+        let route = ai
+            .voices
+            .speak(reading, self.lang, &self.handle.meeting, &ai.speech)
             .await?;
         let (done, finished) = oneshot::channel();
         let _ = self.voice.send(VoiceIn::Done(done));
@@ -308,10 +309,11 @@ impl Owner {
 
 /// Why agents have no voice right now, if so.
 pub fn unavailable(ctx: &Context) -> Option<String> {
-    if !ctx.voices.enabled() {
+    let voices = &ctx.ai().voices;
+    if !voices.enabled() {
         return Some("This server has no voice for agents.".into());
     }
-    let minutes = ctx.voices.spent()?.as_secs().div_ceil(60);
+    let minutes = voices.spent()?.as_secs().div_ceil(60);
     let wait = match minutes {
         ..=1 => "a minute".into(),
         2..=90 => format!("{minutes} minutes"),

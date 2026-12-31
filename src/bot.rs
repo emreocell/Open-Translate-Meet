@@ -116,7 +116,7 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
     };
     let hello = json!({
         "type": "joined", "id": agent.peer,
-        "input_rate": VOICE_RATE, "output_rate": hub.ctx.speech.rate
+        "input_rate": VOICE_RATE, "output_rate": hub.ctx.ai().speech.rate
     });
     let _ = socket.send(Message::text(hello.to_string())).await;
 

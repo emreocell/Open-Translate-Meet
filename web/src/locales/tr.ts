@@ -15,6 +15,7 @@ export default {
   join: 'Katıl',
   badLink: 'Bu bir toplantı bağlantısı değil. Kodlar abc-defg-hij gibi görünür.',
   yourMeetings: 'Toplantıların',
+  book: 'Benimle randevu al',
   forget: 'Unut',
   appLanguage: 'Uygulama dili',
   look: 'Görünüm',

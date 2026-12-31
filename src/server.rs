@@ -45,6 +45,7 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .route("/api/rooms/{id}", get(preview))
         .route("/api/rooms/{id}/ws", get(join))
         .route("/api/bot", get(crate::bot::connect))
+        .nest("/api/admin", crate::admin::router(app.clone()))
         .route("/health", get(|| async { "ok" }))
         .nest_service("/mcp", crate::mcp::service(hub))
         .fallback(assets)
@@ -152,16 +153,18 @@ async fn assets(uri: Uri) -> Response {
 
 async fn config(State(app): State<App>) -> Json<serde_json::Value> {
     let hub = &app.hub;
+    let ai = hub.ctx.ai();
     Json(json!({
         "brand": hub.config.brand,
         "theme": hub.config.theme,
         "version": env!("CARGO_PKG_VERSION"),
         "needsCreateKey": hub.config.create_key.is_some(),
-        "speech": hub.ctx.speech.enabled(),
-        "text": hub.ctx.text.enabled(),
+        "speech": ai.speech.enabled(),
+        "text": ai.text.enabled(),
         "languages": LANGUAGES,
         "stun": hub.config.stun(),
         "address": hub.address.get(),
+        "booking": hub.config.booking_url,
     }))
 }
 
@@ -198,7 +201,7 @@ async fn create(
     }
 }
 
-fn refuse(status: StatusCode, error: &str) -> Response {
+pub fn refuse(status: StatusCode, error: &str) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
 }
 

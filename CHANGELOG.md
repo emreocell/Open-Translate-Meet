@@ -5,6 +5,8 @@
 - Meetings share the interpreters. When none is left, the meeting that holds the most gives one to a meeting that needs it.
 - A key that breaks under too much work gets less of it afterwards.
 - `GEMINI_PAID_API_KEY` holds paid keys, which step in after the free ones, and `OTM_PAID_ONLY_IN=EEA` keeps free keys away from countries where Google does not allow them.
+- Gemini keys can be added and removed while meetings run, over `/api/admin` with `OTM_ADMIN_KEY`.
+- `OTM_BOOKING_URL` puts a button on the start page that leads to your booking page.
 - A long name of a microphone or speaker no longer makes the sound settings wider than a phone.
 
 ## 1.0.0

@@ -384,13 +384,7 @@ mod tests {
         let config = crate::config::tests::load("", &[], &[]);
         let local = std::net::Ipv4Addr::LOCALHOST.into();
         let net = MediaNet::bind(0, vec![local], false).await.unwrap();
-        let ctx = Context {
-            net,
-            speech: Engine::new(&config).unwrap(),
-            text: TextEngine::new(&config).unwrap(),
-            voices: Voices::new(&config).unwrap(),
-            max_participants: 9,
-        };
+        let ctx = Context::new(net, Ai::new(&config).unwrap(), 9);
         Room {
             ctx: Arc::new(ctx),
             meeting: Arc::default(),
