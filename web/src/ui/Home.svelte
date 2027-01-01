@@ -25,14 +25,16 @@
   /** Flags that stand for all the others */
   const SOME = ['en', 'zh-Hans', 'hi', 'es', 'ar', 'fr', 'tr']
 
-  /** Both lines of the headline keep to one line each: this is how wide the longer one is, in em. */
-  const fit = (h1: HTMLElement) => {
-    const lines = [...h1.children]
-    const observer = new ResizeObserver(() => {
-      const widest = Math.max(...lines.map((line) => line.getBoundingClientRect().width))
-      h1.style.setProperty('--wide', String(widest / parseFloat(getComputedStyle(h1).fontSize)))
-    })
-    for (const line of lines) observer.observe(line)
+  /**
+   * Both lines of the headline keep to one line each: `--wide` is how wide the longer one is, in em.
+   * It is taken from a copy nobody sees that is always 100 pixels high. Letters are not exactly as wide
+   * at every size, so measuring the headline itself would change what is measured, over and over.
+   */
+  const fit = (copy: HTMLElement) => {
+    const observer = new ResizeObserver(([entry]) =>
+      copy.parentElement?.style.setProperty('--wide', String(entry!.contentRect.width / 100)),
+    )
+    observer.observe(copy)
     return () => observer.disconnect()
   }
 
@@ -69,8 +71,11 @@
   <main>
     <section>
       <div class="intro">
-        <h1 {@attach fit}>
+        <h1>
           {#each i18n.m.headline as line, i (i)}<span>{line}</span>{' '}{/each}
+          <b aria-hidden="true" {@attach fit}>
+            {#each i18n.m.headline as line, i (i)}<i>{line}</i>{/each}
+          </b>
         </h1>
         <p class="lead">{i18n.m.lead}</p>
         {#if config.speech}
@@ -244,20 +249,41 @@
   }
   h1 {
     --wide: 12.5;
-    font-size: clamp(1.25rem, min(99cqi / var(--wide), 8dvb), 4.5rem);
+    font-size: clamp(1.25rem, min(98cqi / var(--wide), 8dvb), 4.5rem);
     line-height: 1.08;
+  }
+  /* On the copy as well: inherited, it would be as many pixels as in the headline. */
+  h1,
+  h1 b {
     letter-spacing: -0.045em;
   }
   h1:lang(ar),
   h1:lang(hi),
   h1:lang(bn) {
     line-height: 1.3;
+  }
+  :is(h1, h1 b):lang(ar),
+  :is(h1, h1 b):lang(hi),
+  :is(h1, h1 b):lang(bn) {
     letter-spacing: 0;
   }
-  h1 span {
+  h1 span,
+  h1 i {
     display: block;
     inline-size: max-content;
     white-space: nowrap;
+  }
+  h1 b {
+    position: fixed;
+    inset: 0 auto auto 0;
+    font: inherit;
+    font-size: 100px;
+    visibility: hidden;
+    pointer-events: none;
+    user-select: none;
+  }
+  h1 i {
+    font-style: inherit;
   }
   .lead {
     max-inline-size: 34rem;

@@ -241,7 +241,7 @@
     text-wrap: balance;
   }
   /* Wider than high, like under the form on a phone: everybody in one row. */
-  @container (aspect-ratio > 1.45) {
+  @container (aspect-ratio > 1.45) or ((width < 30rem) and (aspect-ratio > 1.05)) {
     figure {
       --caption: 4.25rem;
       --pad: 0.4375rem;
@@ -264,9 +264,13 @@
       inline-size: 1rem;
       block-size: 1rem;
     }
-    .tag small,
-    .wave {
+    .tag small {
       display: none;
+    }
+    /* Not "display: none": Chrome would then start the bars again with every frame that anything else
+       on the page moves, even while this rule does not apply. */
+    .wave {
+      visibility: hidden;
     }
     .heard {
       font-size: 0.9375rem;
