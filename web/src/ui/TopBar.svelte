@@ -2,6 +2,7 @@
   import { Palette } from '@lucide/svelte'
   import type { Snippet } from 'svelte'
   import type { ServerConfig } from '../lib/api'
+  import { flagOf } from '../lib/flags'
   import { i18n, setUiLanguage, UI_LANGUAGES } from '../lib/i18n.svelte'
   import { nativeName } from '../lib/languages'
   import { route } from '../lib/route.svelte'
@@ -10,7 +11,11 @@
   import Menu from './Menu.svelte'
   import Select from './Select.svelte'
 
-  let { config, children }: { config: ServerConfig; children?: Snippet } = $props()
+  let {
+    config,
+    wide = false,
+    children,
+  }: { config: ServerConfig; wide?: boolean; children?: Snippet } = $props()
 
   function home(event: MouseEvent) {
     if (event.ctrlKey || event.metaKey || event.shiftKey) return
@@ -19,7 +24,7 @@
   }
 </script>
 
-<header class="card">
+<header class={['card', { wide }]}>
   <a href="/" onclick={home}><Logo /><span>{config.brand}</span></a>
   <div>
     {@render children?.()}
@@ -27,7 +32,11 @@
       quiet
       label={i18n.m.appLanguage}
       value={i18n.lang}
-      choices={UI_LANGUAGES.map((code) => ({ value: code, label: nativeName(code) }))}
+      choices={UI_LANGUAGES.map((code) => ({
+        value: code,
+        label: nativeName(code),
+        flag: flagOf(code),
+      }))}
       onchange={setUiLanguage}
     />
     <Menu label={i18n.m.look} menu={false} below="end">
@@ -43,10 +52,13 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    inline-size: min(73rem, 100% - 2 * clamp(1rem, 4vw, 2.5rem));
+    inline-size: min(var(--page, 73rem), 100% - 2 * clamp(1rem, 4vw, 2.5rem));
     margin: clamp(0.5rem, 1.6vw, 1rem) auto 0;
     padding: 0.4375rem 0.5rem 0.4375rem 1.125rem;
     border-radius: var(--round);
+  }
+  .wide {
+    --page: calc(min(max(92rem, 80vw), 112rem) - 5rem);
   }
   a,
   header > div {

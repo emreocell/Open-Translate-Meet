@@ -1,8 +1,17 @@
 import type { Messages } from '../lib/i18n.svelte'
 
 export default {
-  headline: 'Kendi dilinde konuş, herkesi kendi dilinde duy.',
+  headline: ['Kendi dilinde konuş,', 'herkesi kendi dilinde duy.'],
   lead: 'Herkese canlı tercüman sunan görüntülü toplantılar. Dilini seç ve her zamanki gibi konuş.',
+  spoken: (count) => `${count} dil arasında çevirir`,
+  demo: {
+    maya: 'Yeni sürüm hazır. Pazartesi yayınlayalım mı?',
+    kenji: 'Pazartesi bana uyar. Sürüm notlarını ben yazarım.',
+    lucia: 'Mükemmel. Sabah müşterilere ben haber veririm.',
+    deniz: 'Harika, o zaman anlaştık. Teşekkürler!',
+    pause: 'Örneği duraklat',
+    play: 'Örneği oynat',
+  },
   startMeeting: 'Toplantı başlat',
   options: 'Seçenekler',
   meetingName: 'Toplantı adı',

@@ -4,5 +4,7 @@ Copyright 2026 Emre Öcel and contributors
 Licensed under the Apache License, Version 2.0.
 
 The web app embeds the font Manrope (SIL Open Font License 1.1), icons from Lucide (ISC License),
-lottie-web by Airbnb (MIT License), and Noto Animated Emoji by Google (CC BY 4.0).
+lottie-web by Airbnb (MIT License), round flags from circle-flags (MIT License), and Noto Animated
+Emoji by Google (CC BY 4.0). The people on the start page do not exist, their photos were made with
+an image model for this project.
 The server contains the Opus codec (BSD 3-Clause License).

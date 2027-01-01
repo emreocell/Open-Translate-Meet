@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A new start page: an example meeting with four people, in the language of whoever looks at it.
+- The app speaks 13 languages. New are Arabic, Bengali, Chinese, French, German, Hindi, Indonesian, Japanese, Portuguese, Russian and Spanish.
+- Lists of languages show flags.
 - Meetings share the interpreters. When none is left, the meeting that holds the most gives one to a meeting that needs it.
 - A key that breaks under too much work gets less of it afterwards.
 - `GEMINI_PAID_API_KEY` holds paid keys, which step in after the free ones, and `OTM_PAID_ONLY_IN=EEA` keeps free keys away from countries where Google does not allow them.

@@ -2,8 +2,19 @@ const n = (count: number, one: string, many: string) => `${count} ${count === 1 
 
 export default {
   // Home
-  headline: 'Speak your language. Hear theirs in yours.',
+  /** Exactly two lines. The size follows the longer one. */
+  headline: ['Speak your language.', 'Hear theirs in yours.'],
   lead: 'Video meetings with a live interpreter for everyone. Pick your language and talk the way you always do.',
+  spoken: (count: number) => `Interprets between ${count} languages`,
+  /** What four people say in the example meeting on the start page */
+  demo: {
+    maya: 'The new version is ready. Shall we ship it on Monday?',
+    kenji: 'Monday works for me. I will write the release notes.',
+    lucia: 'Perfect. I will tell the customers in the morning.',
+    deniz: 'Great, then we agree. Thank you!',
+    pause: 'Pause the example',
+    play: 'Play the example',
+  },
   startMeeting: 'Start a meeting',
   options: 'Options',
   meetingName: 'Meeting name',
