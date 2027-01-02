@@ -510,6 +510,105 @@ async fn who_was_removed_gets_no_mail() {
 }
 
 #[tokio::test]
+async fn who_leaves_early_gets_nothing_that_was_said_later() {
+    let (text, asked) = counting_text().await;
+    let mailbox = Mailbox::open().await;
+    let server = start(&mailbox, &[("OTM_TEXT_URL", &text)]).await;
+    let room = server.create(json!({})).await;
+    let (mut ada, _) = seated(&server, &room.id, host(&room, "Ada")).await;
+    let (mut bora, _) = seated(&server, &room.id, guest("Bora", "en")).await;
+    let (mut cem, cem_id) = seated(&server, &room.id, guest("Cem", "en")).await;
+    let mut dora = guest("Dora", "en");
+    dora["device"] = "the browser of Dora".into();
+    let (mut doras, _) = seated(&server, &room.id, dora.clone()).await;
+    let (mut eve, _) = seated(&server, &room.id, guest("Eve", "en")).await;
+    let address = |name: &str| format!("{name}@example.org");
+    for (person, name) in [(&mut ada, "ada"), (&mut bora, "bora"), (&mut cem, "cem")] {
+        person.wants_mail(&mailbox, &address(name)).await;
+    }
+    doras.wants_mail(&mailbox, &address("dora")).await;
+    eve.wants_mail(&mailbox, &address("eve")).await;
+    ada.send(json!({ "type": "promote", "id": cem_id, "on": true }))
+        .await;
+    cem.wait(|m| m["type"] == "person" && m["id"] == cem_id && m["role"] == "cohost")
+        .await;
+
+    eve.says("Hello all").await;
+    for person in [&mut bora, &mut cem, &mut doras] {
+        person.send(json!({ "type": "leave" })).await;
+        ada.wait_for("left").await;
+    }
+    eve.says("Between us now").await;
+    // She is back, and a host who left trusts the others anyway.
+    let (mut doras, _) = seated(&server, &room.id, dora).await;
+    let again = doras.mail(json!({ "type": "mailProve", "code": "" })).await;
+    assert_eq!(again.0, "on");
+    eve.send(json!({ "type": "leave" })).await;
+    ada.wait_for("left").await;
+    ada.send(json!({ "type": "end" })).await;
+
+    let mails = mailbox.holds(10).await.split_off(5);
+    for name in ["ada", "bora", "cem", "dora", "eve"] {
+        let mail = mails.iter().find(|m| m.to == [address(name)]).unwrap();
+        // The attached file comes last.
+        let file = mail.data.rfind("Content-Type: text/plain").unwrap();
+        let file = Mail {
+            data: format!("\r\n--\r\n{}", &mail.data[file..]),
+            ..mail.clone()
+        };
+        for words in [
+            mail.part("text/plain"),
+            mail.part("text/html"),
+            file.part("text/plain"),
+        ] {
+            assert!(words.contains("Hello all"), "{name}: {words}");
+            let later = words.contains("Between us now");
+            assert_eq!(later, name != "bora", "{name}: {words}");
+        }
+    }
+    // Nothing was said after Eve left, so she shares the notes of the others.
+    let asked = asked.lock().unwrap();
+    let notes = asked.iter().filter(|(_, b)| b.contains("meeting notes"));
+    let mut later: Vec<_> = notes.map(|(_, b)| b.contains("Between us now")).collect();
+    later.sort();
+    assert_eq!(later, [false, true]);
+}
+
+#[tokio::test]
+async fn a_lost_connection_counts_from_when_it_was_lost() {
+    let mailbox = Mailbox::open().await;
+    let server = start(&mailbox, &[]).await;
+    let room = server.create(json!({})).await;
+    let (mut ada, _) = seated(&server, &room.id, host(&room, "Ada")).await;
+    let mut tokens = Vec::new();
+    for name in ["bora", "cem"] {
+        let mut person = server.join(&room.id, guest(name, "en")).await;
+        tokens.push(person.wait_for("welcome").await["resume"].clone());
+        let address = format!("{name}@example.org");
+        person.wants_mail(&mailbox, &address).await;
+        ada.until_pong().await;
+        // The page is closed or loads again.
+        person.send(json!({ "type": "away" })).await;
+        ada.wait(|m| m["type"] == "person" && m["away"] == true)
+            .await;
+    }
+    ada.says("Only for who is still here").await;
+    let mut cem = guest("cem", "en");
+    cem["resume"] = tokens[1].clone();
+    let _cem = seated(&server, &room.id, cem).await;
+    ada.says("The end").await;
+    ada.wait_for("left").await;
+    ada.send(json!({ "type": "end" })).await;
+    // Nothing at all was said before Bora was gone.
+    let mail = mailbox.holds(3).await.pop().unwrap();
+    assert_eq!(mail.to, ["cem@example.org"]);
+    assert!(
+        mail.part("text/plain")
+            .contains("Only for who is still here")
+    );
+}
+
+#[tokio::test]
 async fn a_mail_without_notes_says_so() {
     let (text, asked) = counting_text().await;
     let mailbox = Mailbox::open().await;

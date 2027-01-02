@@ -834,6 +834,7 @@ impl Room {
             seat.away = None;
             seat.peer = None;
             if !seat.waiting {
+                self.here_again(id);
                 self.welcome(id);
             } else {
                 self.send_waiting(id);
@@ -1048,6 +1049,7 @@ impl Room {
     /// Someone takes their seat, right away or after the host let them in.
     fn enter(&mut self, id: PeerId) {
         self.keeper.entered();
+        self.here_again(id);
         self.welcome(id);
         if let Some(person) = self
             .members
@@ -1144,6 +1146,7 @@ impl Room {
         let Some(index) = self.members.iter().position(|m| m.id == id) else {
             return;
         };
+        self.left_for_good(id);
         self.close_line(id);
         self.hand_over(id);
         let member = self.members.remove(index);
@@ -1323,6 +1326,7 @@ impl Room {
             return self.remove(id);
         }
         vacate(seat, hold);
+        self.lost(id);
         self.changed(id);
     }
 
@@ -1594,19 +1598,20 @@ impl Room {
         self.texts.left() >= cost && self.ctx.texts.take(ip, cost) && self.texts.take(cost)
     }
 
-    /// What the notes are about, and what it costs to write them
-    fn for_notes(&self) -> (String, f64) {
-        let lines = self.lines.iter().rev();
-        let lines = lines.map(|l| format!("{}: {}\n", l.name, l.text.trim()));
-        let chats = self.chat.iter().rev().filter(|c| !c.text.is_empty());
+    /// What the notes are about
+    fn for_notes(&self, part: Option<&letters::Part>) -> String {
+        let (lines, chats) = self.said(part);
+        let lines = lines
+            .rev()
+            .map(|l| format!("{}: {}\n", l.name, l.text.trim()));
+        let chats = chats.rev().filter(|c| !c.text.is_empty());
         let chats = chats.map(|c| format!("{} (chat): {}\n", c.name, c.text));
-        let text = newest(lines, NOTES_SPEECH) + &newest(chats, NOTES_CHAT);
-        let cost = 10.0 + (text.chars().count() / (5 * TEXT_CHARS)) as f64;
-        (text, cost)
+        newest(lines, NOTES_SPEECH) + &newest(chats, NOTES_CHAT)
     }
 
     fn notes(&mut self, id: PeerId) {
-        let (text, cost) = self.for_notes();
+        let text = self.for_notes(None);
+        let cost = notes_cost(&text);
         let hurry = self.notes_at.is_some_and(|t| t.elapsed() < NOTES_PAUSE);
         let Some(member) = self.member(id) else {
             return;
@@ -2139,6 +2144,10 @@ impl Speech {
         }
         self.scribe.as_ref() == Some(target)
     }
+}
+
+fn notes_cost(text: &str) -> f64 {
+    10.0 + (text.chars().count() / (5 * TEXT_CHARS)) as f64
 }
 
 /// The newest of these texts, in their order, with at most this many characters.

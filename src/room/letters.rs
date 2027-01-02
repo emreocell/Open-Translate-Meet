@@ -24,6 +24,37 @@ struct Letter {
     zone: i32,
     /// Until it was typed, nobody knows whose address this is.
     code: Option<Code>,
+    /// The browser of this person, who may come back with it
+    device: Option<String>,
+    /// What a guest may read who lost the connection, or who is gone for good
+    lost: Option<Part>,
+    left: Option<Part>,
+}
+
+/// What was said until somebody left
+#[derive(Clone)]
+pub(super) struct Part {
+    /// Id of the last line or message
+    last: u64,
+    /// Lines that could still get more words, as they were then
+    open: Vec<Line>,
+}
+
+impl Part {
+    fn has(&self, id: u64) -> bool {
+        id <= self.last
+    }
+
+    fn line<'a>(&'a self, line: &'a Line) -> &'a Line {
+        self.open.iter().find(|l| l.id == line.id).unwrap_or(line)
+    }
+}
+
+/// People who get the same notes
+struct Group {
+    lang: &'static str,
+    about: String,
+    readers: Vec<(Letter, Minutes)>,
 }
 
 struct Code {
@@ -87,6 +118,20 @@ fn same(a: &Address, b: &Address) -> bool {
 }
 
 impl Room {
+    /// What was said and written, or only the part of somebody who left
+    pub(super) fn said<'a>(
+        &'a self,
+        part: Option<&'a Part>,
+    ) -> (
+        impl DoubleEndedIterator<Item = &'a Line>,
+        impl DoubleEndedIterator<Item = &'a Chat>,
+    ) {
+        let has = move |id| part.is_none_or(|p| p.has(id));
+        let lines = self.lines.iter().filter(move |l| has(l.id));
+        let chat = self.chat.iter().filter(move |c| has(c.id));
+        (lines.map(move |l| part.map_or(l, |p| p.line(l))), chat)
+    }
+
     pub(super) fn mail_state(&self, id: PeerId) -> MailState {
         self.letters.state(id, None)
     }
@@ -123,7 +168,7 @@ impl Room {
             return Err("full");
         }
         let member = self.member(id).ok_or("busy")?;
-        let (ip, lang) = (member.from.ip, member.lang);
+        let (ip, lang, device) = (member.from.ip, member.lang, member.device.clone());
         if !member.mailed.take(1.0) || !mailer.may_ask(ip, &to) {
             return Err("busy");
         }
@@ -143,6 +188,9 @@ impl Room {
                 until: Instant::now() + CODE_LASTS,
                 tries: 0,
             }),
+            device,
+            lost: None,
+            left: None,
         });
         Ok(())
     }
@@ -192,50 +240,58 @@ impl Room {
     /// Hands everything to the mailer, so that the meeting does not wait for it.
     pub(super) fn send_letters(&mut self) {
         let mut letters = std::mem::take(&mut self.letters.of);
-        let Some(mailer) = self.ctx.mail.clone() else {
+        letters.retain(|l| l.code.is_none());
+        let Some(mailer) = self.ctx.mail.clone().filter(|_| !letters.is_empty()) else {
             return;
         };
-        letters.retain(|l| l.code.is_none());
-        if letters.is_empty() {
-            return;
-        }
         // One mail each, also for somebody who was here twice
-        letters.reverse();
         let mut once: Vec<Letter> = Vec::new();
-        for letter in letters {
-            if !once.iter().any(|l| same(&l.to, &letter.to)) {
-                once.push(letter);
+        for letter in letters.into_iter().rev() {
+            match once.iter_mut().find(|l| same(&l.to, &letter.to)) {
+                Some(known) if letter.left.is_none() => known.left = None,
+                Some(_) => {}
+                None => once.push(letter),
             }
         }
-        let minutes = Arc::new(self.minutes());
-        if minutes.said.is_empty() {
-            return;
+        // The notes are written once for all who read the same language and heard the same.
+        let mut groups: Vec<Group> = Vec::new();
+        for letter in once {
+            let part = letter.left.as_ref();
+            let minutes = self.minutes(part);
+            if minutes.said.is_empty() {
+                continue;
+            }
+            let about = self.for_notes(part);
+            let mut groups_of_lang = groups.iter_mut().filter(|g| g.lang == letter.lang);
+            match groups_of_lang.find(|g| g.about == about) {
+                Some(group) => group.readers.push((letter, minutes)),
+                None => groups.push(Group {
+                    lang: letter.lang,
+                    about,
+                    readers: vec![(letter, minutes)],
+                }),
+            }
         }
-        while let Some(lang) = once.first().map(|l| l.lang) {
-            let (readers, others) = once.into_iter().partition(|l| l.lang == lang);
-            once = others;
-            self.write_letters(&mailer, minutes.clone(), lang, readers);
+        for group in groups {
+            self.write_letters(&mailer, group);
         }
     }
 
-    /// Writes the notes once for everybody who reads this language.
-    fn write_letters(
-        &mut self,
-        mailer: &Arc<Mailer>,
-        minutes: Arc<Minutes>,
-        lang: &'static str,
-        readers: Vec<Letter>,
-    ) {
-        let readers: Vec<(Letter, Job)> = readers
+    fn write_letters(&mut self, mailer: &Arc<Mailer>, group: Group) {
+        let Group {
+            lang,
+            about,
+            readers,
+        } = group;
+        let readers: Vec<(Letter, Minutes, Job)> = readers
             .into_iter()
-            .filter_map(|l| Some((l, mailer.job()?)))
+            .filter_map(|(l, m)| Some((l, m, mailer.job()?)))
             .collect();
-        let Some(ip) = readers.first().map(|(l, _)| l.ip) else {
+        let Some(ip) = readers.first().map(|(l, ..)| l.ip) else {
             return;
         };
-        let (text, cost) = self.for_notes();
         let ai = self.ctx.ai();
-        let may = self.may_write(ip, cost);
+        let may = self.may_write(ip, notes_cost(&about));
         let (mailer, meeting) = (mailer.clone(), self.meeting.clone());
         tokio::spawn(async move {
             let notes = if !ai.text.enabled() {
@@ -246,7 +302,7 @@ impl Room {
                 tokio::select! {
                     biased;
                     _ = mailer.stopping() => Notes::Failed,
-                    notes = ai.text.notes(&meeting, &text, lang) => match notes {
+                    notes = ai.text.notes(&meeting, &about, lang) => match notes {
                         Ok(text) => Notes::Ready(text),
                         Err(e) => {
                             tracing::warn!("notes for a mail: {e:#}");
@@ -255,15 +311,59 @@ impl Room {
                     },
                 }
             };
-            for (reader, job) in readers {
+            for (reader, minutes, job) in readers {
                 let style = Style::new(&reader.ui, lang, reader.zone);
                 mailer.send_minutes(job, reader.to, &minutes, &notes, style);
             }
         });
     }
 
-    fn minutes(&self) -> Minutes {
-        let lines = self.lines.iter().map(|l| Said {
+    /// Where a guest's part ends who goes now. Hosts get everything.
+    fn part_until_now(&self, id: PeerId) -> Option<Part> {
+        let member = self.members.iter().find(|m| m.id == id)?;
+        let settled = (LINE_LONGEST_PAUSE + LAG).as_millis() as u64;
+        let now = now_ms();
+        let open = |l: &&Line| !l.done || l.until + settled > now;
+        (!member.role.manages() && self.letters.of.iter().any(|l| l.who == id)).then(|| Part {
+            last: self.next_id,
+            open: self.lines.iter().filter(open).cloned().collect(),
+        })
+    }
+
+    /// The connection is gone, and perhaps the person too.
+    pub(super) fn lost(&mut self, id: PeerId) {
+        let part = self.part_until_now(id);
+        for letter in self.letters.of.iter_mut().filter(|l| l.who == id) {
+            letter.lost = letter.lost.take().or(part.clone());
+        }
+    }
+
+    pub(super) fn left_for_good(&mut self, id: PeerId) {
+        let part = self.part_until_now(id);
+        for letter in self.letters.of.iter_mut().filter(|l| l.who == id) {
+            letter.left = part.clone().map(|now| letter.lost.take().unwrap_or(now));
+        }
+    }
+
+    /// Somebody who is here again hears everything, and so gets everything.
+    pub(super) fn here_again(&mut self, id: PeerId) {
+        let Some(member) = self.members.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let (device, lang) = (member.device.clone(), member.lang);
+        let here: Vec<_> = self.members.iter().map(|m| m.id).collect();
+        let letter = self.letters.of.iter_mut().rev().find(|l| {
+            l.who == id || (device.is_some() && l.device == device && !here.contains(&l.who))
+        });
+        if let Some(letter) = letter {
+            (letter.who, letter.lang) = (id, lang);
+            (letter.lost, letter.left) = (None, None);
+        }
+    }
+
+    fn minutes(&self, part: Option<&Part>) -> Minutes {
+        let (lines, chat) = self.said(part);
+        let lines = lines.map(|l| Said {
             name: l.name.clone(),
             at: l.at,
             chat: false,
@@ -271,11 +371,15 @@ impl Room {
             lang: l.lang.clone(),
             translations: l.translations.clone(),
         });
-        let chat = self.chat.iter().map(|c| Said {
+        let chat = chat.map(|c| Said {
             name: c.name.clone(),
             at: c.at,
             chat: true,
-            text: c.text.clone(),
+            // A file itself does not fit into a mail.
+            text: match &c.file {
+                Some(file) => format!("{} [{}]", c.text, file.name).trim().to_string(),
+                None => c.text.clone(),
+            },
             lang: Some(c.lang.clone()),
             translations: c.translations.clone(),
         });
@@ -288,5 +392,33 @@ impl Room {
             cut: self.lines.len() >= MAX_LINES || self.chat.len() >= MAX_CHAT,
             recorded: self.letters.recorded,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sentence_ends_for_those_who_leave_in_the_middle_of_it() {
+        let line = |id, text: &str| Line {
+            id,
+            speaker: PeerId(1),
+            name: "Ada".into(),
+            at: 0,
+            until: 0,
+            text: text.into(),
+            lang: None,
+            translations: BTreeMap::new(),
+            done: false,
+        };
+        let part = Part {
+            last: 7,
+            open: vec![line(7, "Goodbye Bora.")],
+        };
+        let later = line(7, "Goodbye Bora. Now between us");
+        assert!(part.has(7) && !part.has(8));
+        assert_eq!(part.line(&later).text, "Goodbye Bora.");
+        assert_eq!(part.line(&line(6, "Hello")).text, "Hello");
     }
 }

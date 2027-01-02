@@ -83,6 +83,7 @@ With a mail account, people can ask in a meeting to get its notes, transcript an
 - A connection without encryption only works to a mail server on the same computer (`localhost`).
 - Mails come from your domain. Set up SPF and DKIM there, or they end up in spam.
 - Notes are written once per language, by the [text model](#translation) and within its limits. When that fails, the mail comes with the transcript and says so.
+- Guests who leave early and do not come back get what was said until they left. Hosts get everything.
 - A meeting is over when the host ends it, or a minute after the last person left. A mail that cannot leave is tried again three times within about five minutes, and is then lost.
 - When the server stops, running meetings get their mail without notes. It has about seven seconds for that, so a slow mail server can lose some. After a crash none are left.
 
