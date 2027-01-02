@@ -308,7 +308,7 @@ fn page(from: &Mailbox, w: &Words, body: &str, foot: &str) -> String {
 const STYLES: &str = ":root{color-scheme:light dark;supported-color-schemes:light dark}\
 h3{margin:18px 0 6px;font-size:16px;line-height:1.4;font-weight:650;color:#121a2b}\
 .say,.item{margin:0 0 4px;font-size:16px;line-height:1.55;color:#121a2b;overflow-wrap:anywhere}\
-.item{margin:0 0 6px}\
+.item{margin:0 0 6px;padding:0 14px;text-indent:-14px}\
 .who{margin:16px 0 2px;font-size:13px;line-height:1.5;font-weight:600;color:#5a6780}\
 .who span{font-weight:400}\
 .own{margin:0 0 4px;font-size:14px;line-height:1.5;color:#5a6780;overflow-wrap:anywhere}\
