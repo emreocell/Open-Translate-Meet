@@ -32,6 +32,8 @@ export default defineConfig({
           args: [
             '--mute-audio',
             '--use-fake-device-for-media-stream',
+            // On busy Windows computers the process for cameras dies now and then, and the camera with it.
+            '--enable-features=RunVideoCaptureServiceInBrowserProcess',
             '--use-fake-ui-for-media-stream',
             '--auto-select-desktop-capture-source=Entire screen',
             // Backgrounds need WebGL, also on a computer without a graphics card like the CI.
