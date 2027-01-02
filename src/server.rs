@@ -20,6 +20,7 @@ use tower_http::compression::CompressionLayer;
 use crate::config::Config;
 use crate::hub::{Hub, Scope};
 use crate::limits::{Budget, Rate, RateLimit};
+use crate::page;
 use crate::room::protocol::{ClientMessage, LANGUAGES};
 use crate::room::{Control, Origin, look};
 use crate::same_secret;
@@ -49,6 +50,9 @@ pub fn router(hub: Arc<Hub>) -> Router {
         .nest("/api/admin", crate::admin::router(app.clone()))
         .route("/health", get(|| async { "ok" }))
         .nest_service("/mcp", crate::mcp::service(hub))
+        .route("/robots.txt", get(robots))
+        .route("/sitemap.xml", get(sitemap))
+        .route("/llms.txt", get(llms))
         .fallback(assets)
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(axum::middleware::from_fn(move |request, next| {
@@ -126,7 +130,28 @@ impl App {
     }
 }
 
-async fn assets(uri: Uri) -> Response {
+async fn robots(State(app): State<App>, uri: Uri, asked: HeaderMap) -> String {
+    page::robots(page::origin(&app.hub.config, &asked, &uri).as_deref())
+}
+
+async fn sitemap(State(app): State<App>, uri: Uri, asked: HeaderMap) -> Response {
+    match page::origin(&app.hub.config, &asked, &uri) {
+        Some(origin) => {
+            let kind = [(header::CONTENT_TYPE, "application/xml")];
+            (kind, page::sitemap(&origin)).into_response()
+        }
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn llms(State(app): State<App>, uri: Uri, asked: HeaderMap) -> String {
+    let config = &app.hub.config;
+    page::llms(config, page::origin(config, &asked, &uri).as_deref())
+}
+
+async fn assets(State(app): State<App>, uri: Uri, asked: HeaderMap) -> Response {
+    let config = &app.hub.config;
+    let origin = page::origin(config, &asked, &uri);
     let path = uri.path().trim_start_matches('/');
     let mut status = StatusCode::OK;
     let (file, path) = match Assets::get(path) {
@@ -154,13 +179,22 @@ async fn assets(uri: Uri) -> Response {
     } else {
         "no-cache"
     };
+    // Meetings are for the people who got the link, not for search engines.
+    let invitation = uri.path().starts_with("/r/");
+    let data = if path == "index.html" {
+        let html = String::from_utf8_lossy(&file.data);
+        page::fill(&html, config, origin.as_deref(), invitation)
+            .into_bytes()
+            .into()
+    } else {
+        file.data
+    };
     let headers = [
         (header::CONTENT_TYPE, mime.as_ref()),
         (header::CACHE_CONTROL, cache),
     ];
-    let mut response = (status, headers, file.data).into_response();
-    // Meetings are for the people who got the link, not for search engines.
-    if uri.path().starts_with("/r/") {
+    let mut response = (status, headers, data).into_response();
+    if invitation {
         let hidden = HeaderValue::from_static("noindex");
         response.headers_mut().insert("x-robots-tag", hidden);
     }

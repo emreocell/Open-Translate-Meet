@@ -2722,6 +2722,42 @@ async fn only_pages_that_exist_are_found() {
 }
 
 #[tokio::test]
+async fn pages_introduce_themselves_to_who_does_not_run_them() {
+    let server = Server::start(&["--trust-proxy"]).await;
+    let text = async |path: &str| {
+        let request = http()
+            .get(server.url(path))
+            .header("host", "meet.example.com");
+        let request = request.header("x-forwarded-proto", "https");
+        request.send().await.unwrap().text().await.unwrap()
+    };
+    let start = text("/").await;
+    assert!(
+        start.contains(r#"content="https://meet.example.com/social.jpg""#),
+        "{start}"
+    );
+    assert!(start.contains("application/ld+json") && start.contains("<noscript>"));
+    // Whoever sees a link in a chat learns no more than that it is a meeting.
+    let room = text("/r/abc-defg-hij").await;
+    assert!(room.contains("Join the meeting") && !room.contains("ld+json"));
+    assert!(
+        text("/robots.txt")
+            .await
+            .contains("Sitemap: https://meet.example.com/sitemap.xml")
+    );
+    assert!(
+        text("/sitemap.xml")
+            .await
+            .contains("<loc>https://meet.example.com/</loc>")
+    );
+    let llms = text("/llms.txt").await;
+    assert!(
+        llms.starts_with("# Open Translate Meet\n")
+            && llms.contains("https://meet.example.com/mcp")
+    );
+}
+
+#[tokio::test]
 async fn rooms_for_later_are_made_with_a_key() {
     let create = async |server: &Server, options: Value, key: Option<&str>| {
         let mut request = http().post(server.url("/api/rooms")).json(&options);
