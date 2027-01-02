@@ -124,6 +124,7 @@ pub type Outbox = mpsc::Sender<Utf8Bytes>;
 pub struct Heard {
     pub speaker: PeerId,
     pub pcm: Arc<[i16]>,
+    pub rate: u32,
 }
 
 pub enum Control {
@@ -368,6 +369,16 @@ impl Member {
             && self.interpret
             && matches!(self.link, Link::Browser(_))
             && !same_language(self.lang, speaker.spoken)
+    }
+
+    /// How the interpreter of this speaker does
+    fn interpreter(&self, target: &Target) -> ServerMessage {
+        let heard = self.speech.heard.as_deref();
+        ServerMessage::Interpreter {
+            speaker: self.id,
+            state: self.speech.sessions.get(target).map(|s| s.state),
+            same: matches!(target, Target::Lang(lang) if heard.is_some_and(|h| same_language(h, lang))),
+        }
     }
 }
 
@@ -620,7 +631,7 @@ impl Room {
             Control::NewKeys => {
                 // The next words go to interpreters with the new ones.
                 let everybody = self.members.iter_mut();
-                everybody.for_each(|m| m.speech.sessions.clear());
+                everybody.for_each(|m| m.speech.start_over());
                 self.refresh();
             }
             Control::Speech {
@@ -907,6 +918,7 @@ impl Room {
             self.send(id, &offer);
         }
         self.changed(id);
+        self.tell_interpreters(id);
     }
 
     fn knocks(&self) -> Vec<Knock> {
@@ -973,7 +985,7 @@ impl Room {
         if self.meeting.set_paid_only(paid_only) {
             // The next words go to interpreters that may work for everybody here.
             let everybody = self.members.iter_mut();
-            everybody.for_each(|m| m.speech.sessions.clear());
+            everybody.for_each(|m| m.speech.start_over());
         }
         let ai = self.ctx.ai();
         let engine = &ai.speech;
@@ -1166,6 +1178,7 @@ impl Room {
                 member.interpret = interpret;
                 member.speech.heard = None;
                 self.changed(id);
+                self.tell_interpreters(id);
             }
             ClientMessage::Captions { on } => {
                 member.captions = on;
@@ -1470,7 +1483,10 @@ impl Room {
         if member.speech.targets.is_empty() && !listening {
             return;
         }
-        if member.speech.decoder.is_none() {
+        // Another provider can want another rate, also a moment before we hear about its keys.
+        let fits = |d: &SpeechDecoder| d.rate == rate;
+        if !member.speech.decoder.as_ref().is_some_and(fits) {
+            member.speech.start_over();
             member.speech.decoder = SpeechDecoder::new(rate).ok();
         }
         let Some(pcm) = member.speech.decoder.as_mut().and_then(|d| d.decode(data)) else {
@@ -1485,6 +1501,7 @@ impl Room {
                 let _ = tx.try_send(Heard {
                     speaker: id,
                     pcm: pcm.clone(),
+                    rate,
                 });
             }
         }
@@ -1577,12 +1594,7 @@ impl Room {
         let Some(from) = self.members.iter().find(|m| m.id == speaker) else {
             return;
         };
-        let state = from.speech.sessions.get(target).map(|s| s.state);
-        let same = from
-            .speech
-            .heard
-            .as_deref()
-            .is_some_and(|h| same_language(h, lang));
+        let message = from.interpreter(target);
         let listeners: Vec<_> = self
             .members
             .iter()
@@ -1590,14 +1602,25 @@ impl Room {
             .map(|m| m.id)
             .collect();
         for id in listeners {
-            self.send(
-                id,
-                &ServerMessage::Interpreter {
-                    speaker,
-                    state,
-                    same,
-                },
-            );
+            self.send(id, &message);
+        }
+    }
+
+    /// Interpreters that already work for others in this language are no news to them, but are to
+    /// somebody who just came or changed the language.
+    fn tell_interpreters(&mut self, id: PeerId) {
+        let Some(me) = self.members.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let target = Target::Lang(me.lang.into());
+        let working = self.members.iter().filter(|from| {
+            from.seated()
+                && me.needs_interpreter(from)
+                && from.speech.sessions.contains_key(&target)
+        });
+        let messages: Vec<_> = working.map(|from| from.interpreter(&target)).collect();
+        for message in &messages {
+            self.send(id, message);
         }
     }
 
@@ -1802,6 +1825,13 @@ impl Speech {
             closed: None,
             turn: Turn::default(),
         }
+    }
+
+    /// Other interpreters take over, and they can want another sample rate.
+    fn start_over(&mut self) {
+        self.sessions.clear();
+        self.decoder = None;
+        self.preroll.clear();
     }
 
     fn pause(&mut self) {

@@ -18,6 +18,7 @@ use crate::hub::{Agent, Hub};
 use crate::room::log::Entry;
 use crate::room::{Control, Handle, PeerId};
 use crate::server::{App, bearer};
+use crate::translate::resample;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -114,9 +115,11 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
             return fail(socket, reason.as_str().unwrap_or("refused")).await;
         }
     };
+    // Stays the same for this bot, also when another provider with another rate takes over.
+    let rate = hub.ctx.ai().speech.rate;
     let hello = json!({
         "type": "joined", "id": agent.peer,
-        "input_rate": VOICE_RATE, "output_rate": hub.ctx.ai().speech.rate
+        "input_rate": VOICE_RATE, "output_rate": rate
     });
     let _ = socket.send(Message::text(hello.to_string())).await;
 
@@ -128,7 +131,7 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
         tokio::select! {
             Some(heard) = heard.recv() => {
                 let mut frame = heard.speaker.0.to_le_bytes().to_vec();
-                frame.extend(pcm_to_bytes(&heard.pcm));
+                frame.extend(pcm_to_bytes(&resample(&heard.pcm, heard.rate, rate)));
                 if socket.send(Message::binary(frame)).await.is_err() {
                     break;
                 }

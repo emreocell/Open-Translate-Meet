@@ -245,6 +245,14 @@ struct Session<E> {
     emit: E,
 }
 
+/// Speech that waits for a connection.
+#[derive(Default)]
+struct Waiting {
+    pcm: Vec<i16>,
+    /// The speaker paused after it, and the provider does not know yet
+    paused: bool,
+}
+
 enum End {
     /// The room no longer needs this session
     Finished,
@@ -266,8 +274,7 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
 
     async fn run(self, mut rx: mpsc::Receiver<Input>, slots: Arc<Slots>) {
         let mut backoff = Duration::from_millis(500);
-        // Speech that arrives while there is no connection waits here.
-        let mut pending: Vec<i16> = Vec::new();
+        let mut pending = Waiting::default();
         // Keys that failed since the last one that worked
         let mut tried: Vec<usize> = Vec::new();
         let fits = |d: &Talker| {
@@ -275,27 +282,41 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
                 && !(self.meeting.paid_only() && d.free())
         };
         loop {
-            if pending.is_empty() {
+            if pending.pcm.is_empty() {
+                pending.paused = false;
                 match rx.recv().await {
-                    Some(Input::Audio(pcm)) => pending.extend_from_slice(&pcm),
+                    Some(Input::Audio(pcm)) => pending.pcm.extend_from_slice(&pcm),
                     Some(Input::Pause) => continue,
                     None => return,
                 }
             }
+            // Without a key for this meeting, a place would be taken from another one for nothing.
+            if !self.pool.iter().any(fits) {
+                (self.emit)(Event::State(State::Unavailable));
+                return;
+            }
+            // Keys can begin to rest while nobody speaks. They come back, so this does too.
+            if !self.pool.has_next(fits, &tried) {
+                tried.clear();
+                pending = Waiting::default();
+                if !self.back_off(&mut rx, &mut backoff).await {
+                    return;
+                }
+                continue;
+            }
             let Some(slot) = slots.take(&self.meeting) else {
                 (self.emit)(Event::State(State::Busy));
-                pending.clear();
+                pending = Waiting::default();
                 if !self.discard(&mut rx, Duration::from_secs(5)).await {
                     return;
                 }
                 continue;
             };
+            let Some(turn) = self.pool.next(fits, &tried) else {
+                continue;
+            };
             (self.emit)(Event::State(State::Connecting));
             let started = Instant::now();
-            let Some(turn) = self.pool.next(fits, &tried) else {
-                (self.emit)(Event::State(State::Unavailable));
-                return;
-            };
             tried.push(turn.at);
             let others = self.pool.has_next(fits, &tried);
             let end = self.connected(&mut rx, &mut pending, slot, &turn, others);
@@ -323,15 +344,21 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
                         continue;
                     }
                     tried.clear();
-                    (self.emit)(Event::State(State::Failed));
-                    pending.clear();
-                    if !self.discard(&mut rx, backoff).await {
+                    pending = Waiting::default();
+                    if !self.back_off(&mut rx, &mut backoff).await {
                         return;
                     }
-                    backoff = (backoff * 2).min(Duration::from_secs(20));
                 }
             }
         }
+    }
+
+    /// No key works right now. Waits a little longer each time. False when the session is over.
+    async fn back_off(&self, rx: &mut mpsc::Receiver<Input>, backoff: &mut Duration) -> bool {
+        (self.emit)(Event::State(State::Failed));
+        let wait = *backoff;
+        *backoff = (wait * 2).min(Duration::from_secs(20));
+        self.discard(rx, wait).await
     }
 
     /// Waits without letting old audio pile up. False when the session is over.
@@ -349,7 +376,7 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
     async fn connected(
         &self,
         rx: &mut mpsc::Receiver<Input>,
-        pending: &mut Vec<i16>,
+        pending: &mut Waiting,
         slot: Slot,
         turn: &Turn<Talker>,
         others: bool,
@@ -391,11 +418,22 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
         // Set while the speaker is silent
         let mut paused: Option<Instant> = None;
         loop {
-            while ready && pending.len() >= size {
-                let rest = pending.split_off(size);
-                let chunk = std::mem::replace(pending, rest);
+            while ready && pending.pcm.len() >= size {
+                let rest = pending.pcm.split_off(size);
+                let chunk = std::mem::replace(&mut pending.pcm, rest);
                 if let Err(e) = socket.send(audio(&chunk)).await {
                     return End::Failed(describe(&e));
+                }
+            }
+            if ready && std::mem::take(&mut pending.paused) {
+                paused = Some(Instant::now());
+                if !pending.pcm.is_empty() {
+                    let mut chunk = std::mem::take(&mut pending.pcm);
+                    chunk.resize(size, 0);
+                    let _ = socket.send(audio(&chunk)).await;
+                }
+                for message in dialect.pause() {
+                    let _ = socket.send(message).await;
                 }
             }
             let idle_at = last_audio + Self::IDLE;
@@ -406,20 +444,10 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
                         last_audio = Instant::now();
                         slot.heard();
                         paused = None;
-                        pending.extend_from_slice(&pcm);
+                        pending.paused = false;
+                        pending.pcm.extend_from_slice(&pcm);
                     }
-                    Some(Input::Pause) if ready => {
-                        paused = Some(Instant::now());
-                        if !pending.is_empty() {
-                            let mut chunk = std::mem::take(pending);
-                            chunk.resize(size, 0);
-                            let _ = socket.send(audio(&chunk)).await;
-                        }
-                        for message in dialect.pause() {
-                            let _ = socket.send(message).await;
-                        }
-                    }
-                    Some(Input::Pause) => {}
+                    Some(Input::Pause) => pending.paused = true,
                     None => {
                         let _ = socket.close(None).await;
                         return End::Finished;
@@ -467,7 +495,7 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
                     return End::Renew;
                 }
                 _ = tokio::time::sleep_until(idle_at) => {
-                    pending.clear();
+                    pending.pcm.clear();
                     let _ = socket.close(None).await;
                     return End::Idle;
                 }
@@ -531,7 +559,7 @@ fn encode_pcm(pcm: &[i16]) -> String {
 }
 
 /// Enough for speech that goes to a provider with another rate than the first one.
-fn resample(pcm: &[i16], from: u32, to: u32) -> std::borrow::Cow<'_, [i16]> {
+pub(crate) fn resample(pcm: &[i16], from: u32, to: u32) -> std::borrow::Cow<'_, [i16]> {
     if from == to || pcm.is_empty() {
         return pcm.into();
     }
@@ -553,6 +581,23 @@ fn resample(pcm: &[i16], from: u32, to: u32) -> std::borrow::Cow<'_, [i16]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_meeting_that_no_key_may_serve_takes_no_place() {
+        // No place is free, and it must not even ask for one.
+        let file = "GEMINI_API_KEY=free\nOTM_MAX_SESSIONS=0";
+        let engine = Engine::new(&crate::config::tests::load(file, &[], &[])).unwrap();
+        let meeting = Arc::new(Meeting::default());
+        for (paid_only, state) in [(false, State::Busy), (true, State::Unavailable)] {
+            meeting.set_paid_only(paid_only);
+            let (emit, mut events) = mpsc::unbounded_channel();
+            let input = engine.open(&meeting, Target::Lang("tr".into()), move |event| {
+                let _ = emit.send(event);
+            });
+            input.send(Input::Audio(vec![0; 320].into())).await.unwrap();
+            assert_eq!(events.recv().await, Some(Event::State(state)));
+        }
+    }
 
     #[test]
     fn resampling_keeps_length_pitch_and_loudness() {

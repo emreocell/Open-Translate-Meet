@@ -15,6 +15,7 @@ const VOICE_FRAME: usize = VOICE_RATE as usize / 50;
 pub const FRAME_TICKS: u64 = 960;
 
 pub struct SpeechDecoder {
+    pub rate: u32,
     inner: Decoder,
     buf: Vec<i16>,
 }
@@ -24,6 +25,7 @@ impl SpeechDecoder {
         // 120 ms is the longest packet Opus allows.
         let buf = vec![0; rate as usize * 120 / 1000];
         Ok(Self {
+            rate,
             inner: Decoder::new(rate, Channels::Mono)?,
             buf,
         })

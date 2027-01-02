@@ -2064,3 +2064,257 @@ async fn others_learn_once_that_a_connection_is_weak() {
     // The next word about Bora is the change, not the repetition.
     assert_eq!(ada.wait(from_bora).await["weak"], false);
 }
+
+// ---- Strangers, and what goes wrong -----------------------------------------------------------
+
+/// Behind a proxy that says where visitors come from
+const PROXY: (&str, &str) = ("OTM_TRUST_PROXY", "true");
+
+impl Server {
+    /// Somebody at this address and in this country, who may be let in or not.
+    async fn join_from(&self, room: &str, ip: &str, country: &str, hello: Value) -> Socket {
+        let url = format!("ws://{}/api/rooms/{room}/ws", self.addr);
+        let mut request = url.into_client_request().unwrap();
+        let headers = request.headers_mut();
+        headers.insert("x-forwarded-for", ip.parse().unwrap());
+        headers.insert("cf-ipcountry", country.parse().unwrap());
+        let mut socket = Socket(tokio_tungstenite::connect_async(request).await.unwrap().0);
+        let mut hello = hello;
+        hello["type"] = "join".into();
+        socket.send(hello).await;
+        socket
+    }
+}
+
+impl Socket {
+    /// `welcome`, `waiting`, or the reason why not
+    async fn outcome(&mut self) -> String {
+        let kinds = ["welcome", "waiting", "refused"];
+        let first = self
+            .wait(|m| kinds.contains(&m["type"].as_str().unwrap_or("")))
+            .await;
+        let what = first["reason"].as_str().or(first["type"].as_str());
+        what.unwrap().to_string()
+    }
+
+    async fn closes(mut self) {
+        let end = timeout(Duration::from_secs(5), async {
+            while let Some(Ok(message)) = self.0.next().await {
+                if message.is_close() {
+                    break;
+                }
+            }
+        });
+        assert!(end.await.is_ok(), "the connection stayed open");
+    }
+
+    /// Everything that arrives until the server answers a ping
+    async fn until_pong(&mut self) -> Vec<Value> {
+        self.send(json!({ "type": "ping" })).await;
+        let mut seen = Vec::new();
+        loop {
+            if let Message::Text(text) = self.next().await {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                if value["type"] == "pong" {
+                    return seen;
+                }
+                seen.push(value);
+            }
+        }
+    }
+}
+
+fn guest(name: &str, lang: &str) -> Value {
+    json!({ "name": name, "lang": lang })
+}
+
+/// Gemini whose connections for one language break on command.
+async fn breaking_gemini() -> (
+    String,
+    tokio::sync::broadcast::Sender<&'static str>,
+    mpsc::UnboundedReceiver<Value>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let (cut, _) = tokio::sync::broadcast::channel(16);
+    let (seen, seen_rx) = mpsc::unbounded_channel();
+    let cuts = cut.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (mut cut, seen) = (cuts.subscribe(), seen.clone());
+            tokio::spawn(async move {
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let mut lang = Value::Null;
+                loop {
+                    tokio::select! {
+                        message = socket.next() => {
+                            let Some(Ok(Message::Text(text))) = message else { break };
+                            let value: Value = serde_json::from_str(&text).unwrap();
+                            let config = &value["setup"]["generationConfig"]["translationConfig"];
+                            let audio = value["realtimeInput"]["audio"]["data"].as_str();
+                            let audio = audio.or(value["audio"].as_str());
+                            let reply = if config.is_object() {
+                                lang = config["targetLanguageCode"].clone();
+                                json!({ "setupComplete": {} })
+                            } else if value["type"] == "session.update" {
+                                json!({ "type": "session.updated" })
+                            } else {
+                                let length = audio.map_or(0, |a| a.len() / 4 * 3);
+                                let _ = seen.send(json!({ "lang": lang, "bytes": length }));
+                                continue;
+                            };
+                            socket.send(Message::text(reply.to_string())).await.unwrap();
+                        }
+                        who = cut.recv() => if lang == who.unwrap() { break },
+                    }
+                }
+            });
+        }
+    });
+    (url, cut, seen_rx)
+}
+
+async fn talk(speaker: &mut Socket) {
+    for frame in speech() {
+        speaker.0.send(frame).await.unwrap();
+    }
+}
+
+fn interpreter(state: &'static str) -> impl Fn(&Value) -> bool {
+    move |m| m["type"] == "interpreter" && m["state"] == state
+}
+
+#[tokio::test]
+async fn an_interpreter_comes_back_after_every_key_had_trouble() {
+    let (url, cut, _seen) = breaking_gemini().await;
+    let server = Server::start(&[
+        ("GEMINI_API_KEY", "key-one,key-two"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+    ])
+    .await;
+    let room = server.create(json!({})).await;
+    let (mut es, _) = seated(&server, &room.id, guest("Es", "es")).await;
+    let (mut tr, _) = seated(&server, &room.id, guest("Tr", "tr")).await;
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    es.wait(interpreter("live")).await;
+    tr.wait(interpreter("live")).await;
+    // In a pause, first the one key breaks and then the other.
+    sleep(Duration::from_millis(3200)).await;
+    for lang in ["es", "tr"] {
+        cut.send(lang).unwrap();
+        sleep(Duration::from_millis(200)).await;
+    }
+    talk(&mut speaker).await;
+    let state = es
+        .wait(|m| m["type"] == "interpreter" && m["state"] != "live" && m["state"] != "connecting")
+        .await;
+    assert_eq!(state["state"], "failed");
+    sleep(Duration::from_secs(4)).await;
+    talk(&mut speaker).await;
+    es.wait(interpreter("live")).await;
+    tr.wait(interpreter("live")).await;
+}
+
+#[tokio::test]
+async fn a_pause_is_not_lost_while_the_interpreter_connects() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let server = Server::start(&[("OTM_SPEECH", "bridge"), ("OTM_SPEECH_URL", &url)]).await;
+    let (_bora, _speaker) = listen_from(&server, "TR").await;
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut provider = tokio_tungstenite::accept_async(stream).await.unwrap();
+    // By then the speaker has been silent for long enough.
+    sleep(Duration::from_millis(3500)).await;
+    let ready = json!({ "type": "ready" }).to_string();
+    provider.send(Message::text(ready)).await.unwrap();
+    let mut audio = 0;
+    let pause = timeout(Duration::from_secs(2), async {
+        while let Some(Ok(message)) = provider.next().await {
+            match message {
+                Message::Binary(data) => audio += data.len(),
+                Message::Text(text) if text.contains("pause") => return audio,
+                _ => {}
+            }
+        }
+        0
+    });
+    let before = pause.await.expect("no pause came");
+    assert!(before > 10_000, "all words come first: {before}");
+}
+
+#[tokio::test]
+async fn new_keys_do_not_garble_who_speaks() {
+    let (url, _cut, mut seen) = breaking_gemini().await;
+    let settings = [
+        ("OPENAI_API_KEY", "openai-test-key"),
+        ("OTM_ADMIN_KEY", "test-admin-key"),
+        ("OTM_SPEECH_URL", url.as_str()),
+        ("OTM_TEXT", "none"),
+    ];
+    let server = Server::start(&settings).await;
+    let room = server.create(json!({})).await;
+    let (mut bora, _) = seated(&server, &room.id, guest("Bora", "tr")).await;
+    let ears = json!({ "name": "Ears", "listen": true });
+    let mut ears = server.bot(&room.id, ears).await;
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    bora.wait(interpreter("live")).await;
+    sleep(Duration::from_secs(4)).await;
+    while seen.try_recv().is_ok() {}
+    let add = http()
+        .post(server.url("/api/admin/keys"))
+        .bearer_auth("test-admin-key")
+        .json(&json!({ "key": "gemini-test-key" }));
+    assert_eq!(add.send().await.unwrap().status(), StatusCode::NO_CONTENT);
+
+    // OpenAI takes 24 kHz and Gemini 16 kHz.
+    while timeout(Duration::from_millis(200), ears.0.next())
+        .await
+        .is_ok()
+    {}
+    talk(&mut speaker).await;
+    let mut bytes = 0;
+    while let Ok(Some(audio)) = timeout(Duration::from_secs(4), seen.recv()).await {
+        assert_eq!(audio["lang"], "tr", "Gemini has it");
+        bytes += audio["bytes"].as_u64().unwrap();
+    }
+    assert!((14_000..20_000).contains(&bytes), "{bytes}");
+    // Bots were told one rate when they came, so that one stays.
+    let mut heard = 0;
+    while let Ok(Some(Ok(message))) = timeout(Duration::from_millis(300), ears.0.next()).await {
+        if let Message::Binary(data) = message {
+            heard += data.len() - 4;
+        }
+    }
+    assert!((22_000..28_000).contains(&heard), "{heard}");
+}
+
+#[tokio::test]
+async fn whoever_comes_later_learns_who_is_interpreted() {
+    let (url, _seen) = fake_gemini().await;
+    let server = Server::start(&[
+        ("GEMINI_API_KEY", "gemini-test-key"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+    ])
+    .await;
+    let room = server.create(json!({})).await;
+    let (mut bora, _) = seated(&server, &room.id, guest("Bora", "tr")).await;
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    bora.wait(interpreter("live")).await;
+
+    let (mut can, _) = seated(&server, &room.id, guest("Can", "tr")).await;
+    let state = can.wait_for("interpreter").await;
+    assert_eq!(state["state"], "live");
+    assert_eq!(state["speaker"], 2);
+    let (mut dora, _) = seated(&server, &room.id, guest("Dora", "en")).await;
+    let speaks = |lang: &str| json!({ "type": "language", "lang": lang, "interpret": true });
+    dora.send(speaks("tr")).await;
+    assert_eq!(dora.wait_for("interpreter").await["state"], "live");
+}
