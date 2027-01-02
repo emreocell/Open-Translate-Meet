@@ -10,7 +10,10 @@ export const canSetVolume = (() => {
   return audio.volume === 0.5
 })()
 
-/** The original voice only steps back while there really is an interpreter to hear. */
+/**
+ * How loud this person hears somebody: what they chose for them, and under the interpreter less of
+ * the original voice. It only steps back while there really is an interpreter to hear.
+ */
 export function volumeOf(call: Call, id: PeerId, track: Track): number {
   const interpreter = call.interpreters.get(id)
   const translated =
@@ -19,5 +22,5 @@ export function volumeOf(call: Call, id: PeerId, track: Track): number {
     settings.interpret &&
     interpreter?.state === 'live' &&
     !interpreter.same
-  return translated ? settings.original : 1
+  return (translated ? settings.original : 1) * call.loudness(id)
 }

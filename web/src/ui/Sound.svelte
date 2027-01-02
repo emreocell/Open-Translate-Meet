@@ -18,7 +18,7 @@
 
   let audio: HTMLAudioElement
   const stream = $derived(call.stream(id, track))
-  const volume = $derived(volumeOf(call, id, track) * call.loudness(id))
+  const volume = $derived(volumeOf(call, id, track))
 
   $effect(() => {
     audio.srcObject = stream ?? null
