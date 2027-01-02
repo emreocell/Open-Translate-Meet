@@ -175,9 +175,15 @@ test('notes open where they can be read, and the transcript goes on', async ({ p
   await expect(panel.getByText('Sentence number 40')).toBeInViewport()
   await expect(panel.getByRole('radio')).toHaveCount(0)
   const write = panel.getByRole('button', { name: 'Write notes' })
+  // Nobody asks the server, as its notes could come later than these and open once more.
+  await page.evaluate(() => {
+    const socket = (window as any).sockets.at(-1)
+    const send = socket.send.bind(socket)
+    socket.send = (data: unknown) => JSON.parse(String(data)).type === 'notes' || send(data)
+  })
   await write.focus()
   await page.keyboard.press('Enter')
-  // The stand-in of the tests writes them in a moment; these come last and count.
+  await expect(panel.getByRole('button', { name: 'Writing notes' })).toBeVisible()
   await hears(page, { type: 'notes', text: '# Decisions\n- Ship on Monday', error: null })
   const notes = panel.getByRole('region', { name: 'Notes' })
   await expect(notes.getByRole('heading', { name: 'Decisions' })).toBeInViewport()
