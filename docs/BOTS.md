@@ -107,4 +107,6 @@ curl -X POST https://meet.example.com/api/rooms \
   -d '{"name":"Weekly","password":null,"lobby":true,"createKey":"..."}'
 ```
 
+`OTM_API_KEY` in the header works as well, instead of `createKey`. A room made without either is for right now: it goes after an hour when nobody enters it.
+
 The answer holds the room's `id` and its `hostKey`. Guests get `/r/<id>`, the host gets `/r/<id>#host=<hostKey>`.

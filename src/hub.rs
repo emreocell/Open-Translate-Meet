@@ -2,6 +2,7 @@
 //! and hashed keys. What people say in a meeting never does.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -22,6 +23,9 @@ use crate::say::{Owner, SILENCED, Speaker};
 use crate::{same_secret, secret};
 
 const MAX_ROOMS: usize = 20_000;
+/// A room that nobody ever entered goes after this, in milliseconds. Otherwise strangers could fill
+/// the server with empty ones.
+const UNUSED: u64 = 3_600_000;
 const AGENT_IDLE: Duration = Duration::from_secs(15 * 60);
 
 pub const GONE: &str = "you are no longer in this meeting, because you left or a host removed you. \
@@ -43,6 +47,21 @@ struct Record {
     blocked: Vec<BlockedDevice>,
     created_at: u64,
     last_used: u64,
+    /// Somebody was in it, or whoever made it had a key. Rooms of earlier versions count as well
+    #[serde(default = "yes")]
+    lasts: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Record {
+    /// Whether an empty room is over. All times are in milliseconds
+    fn expired(&self, now: u64, ttl: u64) -> bool {
+        let ttl = if self.lasts { ttl } else { ttl.min(UNUSED) };
+        now.saturating_sub(self.last_used) >= ttl
+    }
 }
 
 struct Entry {
@@ -107,6 +126,13 @@ impl Scope {
             Scope::Room { id, .. } => id == room,
         }
     }
+}
+
+/// Who brings an agent
+#[derive(Clone)]
+pub struct Caller {
+    pub scope: Scope,
+    pub ip: IpAddr,
 }
 
 #[derive(Serialize)]
@@ -207,7 +233,7 @@ impl Hub {
                     let before = rooms.len();
                     let now = now_ms();
                     rooms.retain(|_, e| {
-                        e.handle.is_some() || now.saturating_sub(e.record.last_used) < ttl
+                        e.handle.is_some() || !e.record.expired(now, ttl)
                     });
                     if rooms.len() != before {
                         self.dirty.notify_one();
@@ -236,6 +262,7 @@ impl Hub {
         name: Option<&str>,
         password: Option<&str>,
         lobby: bool,
+        lasts: bool,
     ) -> Option<Created> {
         let mut rooms = self.rooms.lock().unwrap();
         if rooms.len() >= MAX_ROOMS {
@@ -254,6 +281,7 @@ impl Hub {
             lobby,
             created_at: now_ms(),
             last_used: now_ms(),
+            lasts,
             id: id.clone(),
         };
         rooms.insert(
@@ -384,12 +412,12 @@ impl Hub {
     pub async fn join_agent(
         self: &Arc<Self>,
         room: &str,
-        scope: &Scope,
+        caller: &Caller,
         name: &str,
         lang: &str,
         hears: Option<mpsc::Sender<Heard>>,
     ) -> Result<(String, Arc<Agent>), Refusal> {
-        let key = match scope {
+        let key = match &caller.scope {
             Scope::Everything => None,
             Scope::Room { key, .. } => Some(key),
         };
@@ -399,6 +427,7 @@ impl Hub {
                 name: name.to_string(),
                 lang: lang.to_string(),
                 key: key.cloned(),
+                ip: caller.ip,
                 hears: hears.clone(),
                 stop: stop.clone(),
                 reply,
@@ -543,6 +572,14 @@ impl Keeper for RoomKeeper {
         key
     }
 
+    fn entered(&self) {
+        self.with(|hub, e| {
+            if !std::mem::replace(&mut e.record.lasts, true) {
+                hub.dirty.notify_one();
+            }
+        });
+    }
+
     fn ended(&self) {
         self.with(|hub, e| {
             e.handle = None;
@@ -562,6 +599,21 @@ mod tests {
         let parts: Vec<_> = id.split('-').map(str::len).collect();
         assert_eq!(parts, [3, 4, 3]);
         assert_ne!(room_id(), room_id());
+    }
+
+    #[test]
+    fn empty_rooms_go_sooner_when_nobody_was_ever_in_them() {
+        let old = r#"{"id":"a","name":"","host":"h","password":null,"locked":false,"lobby":false,
+            "created_at":0,"last_used":1000}"#;
+        let mut room: Record = serde_json::from_str(old).unwrap();
+        let hour = 3_600_000;
+        assert!(room.lasts, "rooms from before keep their time");
+        assert!(!room.expired(1000 + 71 * hour, 72 * hour));
+        assert!(room.expired(1000 + 72 * hour, 72 * hour));
+        room.lasts = false;
+        assert!(!room.expired(1000 + hour - 1, 72 * hour));
+        assert!(room.expired(1000 + hour, 72 * hour));
+        assert!(room.expired(1000, 0), "never longer than the others");
     }
 
     #[test]

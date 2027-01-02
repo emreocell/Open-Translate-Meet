@@ -358,6 +358,11 @@ mod tests {
         assert!(!interrupts(&c), "short sounds do not add up");
     }
 
+    const HERE: super::super::Origin = super::super::Origin {
+        ip: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        paid_only: false,
+    };
+
     struct Nobody;
 
     impl super::super::Keeper for Nobody {
@@ -379,6 +384,7 @@ mod tests {
             true
         }
         fn forget_agent_keys(&self) {}
+        fn entered(&self) {}
         fn ended(&self) {}
     }
 
@@ -417,7 +423,8 @@ mod tests {
             notes_at: None,
             looks: look::Looks::default(),
             attended: false,
-            tries: (0, Instant::now()),
+            tries: Tries::default(),
+            texts: Budget::new(TEXTS),
             closing: false,
         }
     }
@@ -429,10 +436,10 @@ mod tests {
         let mut room = room().await;
         let hello = serde_json::json!({ "name": "Ada", "lang": "en" });
         let (out, _messages) = mpsc::channel(64);
-        let (ada, _) = room.join(serde_json::from_value(hello).unwrap(), false, out);
+        let (ada, _) = room.join(serde_json::from_value(hello).unwrap(), HERE, out);
         let (stop, mut stops) = mpsc::unbounded_channel();
         let mut agent = |name: &str| {
-            let joined = room.join_agent(name.into(), "en", None, None, stop.clone());
+            let joined = room.join_agent(name.into(), "en", None, HERE.ip, None, stop.clone());
             joined.unwrap_or_else(|_| panic!("no seat"))
         };
         let (claude, other) = (agent("Claude"), agent("Other"));

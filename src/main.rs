@@ -5,6 +5,7 @@ mod audio;
 mod bot;
 mod config;
 mod hub;
+mod limits;
 mod mcp;
 mod net;
 mod pool;

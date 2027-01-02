@@ -8,6 +8,7 @@ pub mod protocol;
 mod turn;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::net::IpAddr;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,6 +19,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::audio::{FRAME_TICKS, Gate, SpeechDecoder, SpeechGate, VoiceIn, spawn_voice};
 use crate::config::Config;
+use crate::limits::{Budget, Budgets, Rate, visitor};
 use crate::net::{MediaNet, Packet};
 use crate::say::Stop;
 use crate::text::TextEngine;
@@ -40,7 +42,47 @@ const EMPTY: Duration = Duration::from_secs(60);
 /// Chat is translated on the owner's account, so nobody gets to flood it.
 const CHAT_WINDOW: Duration = Duration::from_secs(20);
 const CHAT_PER_WINDOW: u32 = 20;
+/// What the text models may write for one meeting and for one visitor, who can have many tabs and
+/// meetings. One translation of a usual message costs 1. Only a flood comes near this.
+const TEXTS: Rate = Rate {
+    most: 600.0,
+    per_second: 5.0,
+};
+const TEXTS_PER_VISITOR: Rate = Rate {
+    most: 300.0,
+    per_second: 2.0,
+};
+/// A longer message costs as much as several of this length.
+const TEXT_CHARS: usize = 500;
 const NOTES_PAUSE: Duration = Duration::from_secs(10);
+const NOTES_PER_PERSON: Rate = Rate {
+    most: 3.0,
+    per_second: 1.0 / 60.0,
+};
+/// Notes are about the last two hours or so of a conversation.
+const NOTES_SPEECH: usize = 100_000;
+const NOTES_CHAT: usize = 50_000;
+/// Reactions, and raised hands or new names. What is too much is dropped
+const REACTIONS: Rate = Rate {
+    most: 10.0,
+    per_second: 3.0,
+};
+const GESTURES: Rate = Rate {
+    most: 10.0,
+    per_second: 1.0,
+};
+/// People who wait at the door, and how many of them from one address
+const DOOR: usize = 100;
+const DOOR_PER_VISITOR: usize = 20;
+/// Wrong passwords from one address, and from everybody together
+const TRIES_PER_VISITOR: Rate = Rate {
+    most: 20.0,
+    per_second: 0.1,
+};
+const TRIES: Rate = Rate {
+    most: 600.0,
+    per_second: 10.0,
+};
 const LINE_PAUSE: Duration = Duration::from_millis(2600);
 /// Speech kept from before the gate opened, so first syllables are not lost. In 20 ms frames.
 const PREROLL: usize = 25;
@@ -55,6 +97,16 @@ pub struct Context {
     pub net: Arc<MediaNet>,
     ai: RwLock<Arc<Ai>>,
     pub max_participants: usize,
+    /// What each visitor may still have translated, over all meetings
+    texts: Budgets,
+}
+
+/// Where somebody comes from
+#[derive(Clone, Copy)]
+pub struct Origin {
+    pub ip: IpAddr,
+    /// Only paid keys may work for this person
+    pub paid_only: bool,
 }
 
 /// Everything that works with keys. New keys mean a new one of these, and work that already runs
@@ -82,6 +134,7 @@ impl Context {
             net,
             ai: RwLock::new(Arc::new(ai)),
             max_participants,
+            texts: Budgets::new(TEXTS_PER_VISITOR),
         }
     }
 
@@ -118,6 +171,8 @@ pub trait Keeper: Send + Sync {
     fn knows_agent_key(&self, key: &str) -> bool;
     /// Makes every key for an AI useless
     fn forget_agent_keys(&self);
+    /// Somebody took a seat
+    fn entered(&self);
     fn ended(&self);
 }
 
@@ -132,8 +187,7 @@ pub struct Heard {
 pub enum Control {
     Join {
         hello: Hello,
-        /// Only paid keys may work for this person
-        paid_only: bool,
+        from: Origin,
         out: Outbox,
         reply: oneshot::Sender<(PeerId, u32)>,
     },
@@ -151,6 +205,7 @@ pub enum Control {
         lang: String,
         /// Hash of the key made in this meeting. Without one it came with the key of the server
         key: Option<String>,
+        ip: IpAddr,
         hears: Option<mpsc::Sender<Heard>>,
         stop: mpsc::UnboundedSender<Stop>,
         reply: oneshot::Sender<Result<PeerId, Refusal>>,
@@ -267,7 +322,7 @@ struct Member {
     /// Hash of the browser's name for itself
     device: Option<String>,
     weak: bool,
-    paid_only: bool,
+    from: Origin,
     link: Link,
     speech: Speech,
     layers: [Option<Instant>; 3],
@@ -276,6 +331,24 @@ struct Member {
     voice_clock: VoiceClock,
     /// Chat messages in the current window
     wrote: (Instant, u32),
+    reacted: Budget,
+    gestured: Budget,
+    noted: Budget,
+}
+
+/// Failed passwords
+struct Tries {
+    each: Budgets,
+    all: Budget,
+}
+
+impl Default for Tries {
+    fn default() -> Self {
+        Self {
+            each: Budgets::new(TRIES_PER_VISITOR),
+            all: Budget::new(TRIES),
+        }
+    }
 }
 
 /// Everything about translating one speaker.
@@ -411,8 +484,9 @@ pub struct Room {
     attended: bool,
     notes_at: Option<Instant>,
     looks: look::Looks,
-    /// Failed passwords, and since when they are counted
-    tries: (u32, Instant),
+    tries: Tries,
+    /// What may still be translated and written for this meeting
+    texts: Budget,
     closing: bool,
 }
 
@@ -448,7 +522,8 @@ impl Room {
             attended: false,
             notes_at: None,
             looks: look::Looks::default(),
-            tries: (0, Instant::now()),
+            tries: Tries::default(),
+            texts: Budget::new(TEXTS),
             closing: false,
         };
         tokio::spawn(room.run(control_rx, packets_rx));
@@ -568,11 +643,11 @@ impl Room {
         match message {
             Control::Join {
                 hello,
-                paid_only,
+                from,
                 out,
                 reply,
             } => {
-                let seat = self.join(hello, paid_only, out);
+                let seat = self.join(hello, from, out);
                 let _ = reply.send(seat);
             }
             Control::Client { id, seat, message } => {
@@ -603,11 +678,12 @@ impl Room {
                 name,
                 lang,
                 key,
+                ip,
                 hears,
                 stop,
                 reply,
             } => {
-                let result = self.join_agent(name, &lang, key, hears, stop);
+                let result = self.join_agent(name, &lang, key, ip, hears, stop);
                 let _ = reply.send(result);
             }
             Control::AgentSpeaks { id, what } => self.agent_speaks(id, what),
@@ -622,7 +698,9 @@ impl Room {
             Control::AgentChat { id, text } => drop(self.say(id, text)),
             Control::AgentWrites { id, text, reply } => drop(reply.send(self.say(id, text))),
             Control::AgentHand { id, up } => {
-                if let Some(member) = self.member(id) {
+                if let Some(member) = self.member(id)
+                    && member.gestured.take(1.0)
+                {
                     member.raise(up);
                     self.announce(id);
                 }
@@ -679,7 +757,7 @@ impl Room {
         }
     }
 
-    fn join(&mut self, hello: Hello, paid_only: bool, out: Outbox) -> (PeerId, u32) {
+    fn join(&mut self, hello: Hello, from: Origin, out: Outbox) -> (PeerId, u32) {
         self.next_seat += 1;
         let number = self.next_seat;
         if let Some(token) = hello.resume.as_deref()
@@ -688,7 +766,7 @@ impl Room {
             )
         {
             let id = member.id;
-            member.paid_only = paid_only;
+            member.from = from;
             let seat = member.seat().expect("only browsers can resume");
             let _ = seat.out.try_send(encode(&ServerMessage::Removed {
                 reason: Refusal::Elsewhere,
@@ -712,17 +790,19 @@ impl Room {
             .as_deref()
             .is_some_and(|k| self.keeper.is_host(k));
         let device = moderation::device_hash(&self.rules.id, hello.device.as_deref());
-        let refusal = self.refusal(&hello, host, device.as_deref());
+        let cohost = !host && device.as_ref().is_some_and(|d| self.cohosts.contains(d));
+        // Whoever hides which device they use is let in by a person once somebody is blocked.
+        let hidden = device.is_none() && !self.rules.blocked.is_empty();
+        let waiting = (self.rules.lobby || hidden) && !host && !cohost;
+        let refusal = self
+            .refusal(&hello, host, device.as_deref(), from.ip)
+            .or_else(|| self.no_room(host, waiting, from.ip));
         if let Some(reason) = refusal {
             let _ = out.try_send(encode(&ServerMessage::Refused { reason }));
             return (id, number);
         }
         let lang = language(&hello.lang).expect("checked in refusal()");
         let spoken = hello.spoken.as_deref().and_then(language).unwrap_or(lang);
-        let cohost = !host && device.as_ref().is_some_and(|d| self.cohosts.contains(d));
-        // Whoever hides which device they use is let in by a person once somebody is blocked.
-        let hidden = device.is_none() && !self.rules.blocked.is_empty();
-        let waiting = (self.rules.lobby || hidden) && !host && !cohost;
         let member = Member {
             id,
             name: clean(&hello.name, 60),
@@ -746,7 +826,7 @@ impl Room {
             granted: vec![],
             device,
             weak: false,
-            paid_only,
+            from,
             link: Link::Browser(Box::new(Seat {
                 out,
                 peer: None,
@@ -762,6 +842,9 @@ impl Room {
             talking: None,
             voice_clock: VoiceClock::default(),
             wrote: (Instant::now(), 0),
+            reacted: Budget::new(REACTIONS),
+            gestured: Budget::new(GESTURES),
+            noted: Budget::new(NOTES_PER_PERSON),
         };
         self.members.push(member);
         self.empty_since = None;
@@ -774,12 +857,15 @@ impl Room {
         (id, number)
     }
 
-    fn refusal(&mut self, hello: &Hello, host: bool, device: Option<&str>) -> Option<Refusal> {
+    fn refusal(
+        &mut self,
+        hello: &Hello,
+        host: bool,
+        device: Option<&str>,
+        ip: IpAddr,
+    ) -> Option<Refusal> {
         if language(&hello.lang).is_none() || clean(&hello.name, 60).is_empty() {
             return Some(Refusal::Invalid);
-        }
-        if self.members.len() >= self.ctx.max_participants {
-            return Some(Refusal::Full);
         }
         if host {
             return None;
@@ -790,19 +876,42 @@ impl Room {
         if self.rules.locked {
             return Some(Refusal::Locked);
         }
-        if self.tries.1.elapsed() > Duration::from_secs(60) {
-            self.tries = (0, Instant::now());
+        if !self.keeper.has_password() {
+            return None;
         }
-        if self.tries.0 >= 20 {
+        // Also with the right one, or guessing could go on.
+        if self.tries.each.left(ip) < 1.0 || self.tries.all.left() < 1.0 {
             return Some(Refusal::TooManyTries);
         }
         if !self.keeper.password_ok(hello.password.as_deref()) {
             if hello.password.is_some() {
-                self.tries.0 += 1;
+                self.tries.each.take(ip, 1.0);
+                self.tries.all.take(1.0);
             }
             return Some(Refusal::Password);
         }
         None
+    }
+
+    fn is_full(&self) -> bool {
+        self.members.iter().filter(|m| m.seated()).count() >= self.ctx.max_participants
+    }
+
+    /// Nobody may keep the host out, neither guests nor a crowd at the door. Only hosts themselves
+    /// count for hosts, since anybody can be one in a meeting of their own.
+    fn no_room(&self, host: bool, waiting: bool, ip: IpAddr) -> Option<Refusal> {
+        let full = if host {
+            let hosts = self.members.iter().filter(|m| m.role == Role::Host);
+            hosts.count() >= self.ctx.max_participants
+        } else {
+            let door = self.members.iter().filter(|m| !m.seated());
+            let same = |m: &&Member| visitor(m.from.ip) == visitor(ip);
+            self.is_full()
+                || waiting
+                    && (door.clone().count() >= DOOR
+                        || door.filter(same).count() >= DOOR_PER_VISITOR)
+        };
+        full.then_some(Refusal::Full)
     }
 
     fn join_agent(
@@ -810,6 +919,7 @@ impl Room {
         name: String,
         lang: &str,
         key: Option<String>,
+        ip: IpAddr,
         hears: Option<mpsc::Sender<Heard>>,
         stop: mpsc::UnboundedSender<Stop>,
     ) -> Result<PeerId, Refusal> {
@@ -825,7 +935,7 @@ impl Room {
         {
             return Err(Refusal::Blocked);
         }
-        if self.members.len() >= self.ctx.max_participants {
+        if self.is_full() {
             return Err(Refusal::Full);
         }
         let id = PeerId(self.next_peer);
@@ -849,7 +959,10 @@ impl Room {
             granted: vec![],
             device: None,
             weak: false,
-            paid_only: false,
+            from: Origin {
+                ip,
+                paid_only: false,
+            },
             link: Link::Agent {
                 key,
                 hears,
@@ -862,6 +975,9 @@ impl Room {
             talking: None,
             voice_clock: VoiceClock::default(),
             wrote: (Instant::now(), 0),
+            reacted: Budget::new(REACTIONS),
+            gestured: Budget::new(GESTURES),
+            noted: Budget::new(NOTES_PER_PERSON),
         });
         self.empty_since = None;
         self.enter(id);
@@ -870,6 +986,7 @@ impl Room {
 
     /// Someone takes their seat, right away or after the host let them in.
     fn enter(&mut self, id: PeerId) {
+        self.keeper.entered();
         self.welcome(id);
         if let Some(person) = self
             .members
@@ -999,7 +1116,10 @@ impl Room {
     /// Recomputes who needs which streams and translations.
     fn refresh(&mut self) {
         self.watch_door();
-        let paid_only = self.members.iter().any(|m| m.seated() && m.paid_only);
+        // Their words stay in the transcript and the chat when they go, and this stays with them,
+        // until the room is empty and forgets everything.
+        let paid_only =
+            self.meeting.paid_only() || self.members.iter().any(|m| m.seated() && m.from.paid_only);
         if self.meeting.set_paid_only(paid_only) {
             // The next words go to interpreters that may work for everybody here.
             let everybody = self.members.iter_mut();
@@ -1213,21 +1333,24 @@ impl Room {
                     self.say(id, text);
                 }
             }
-            ClientMessage::React { emoji } => {
+            ClientMessage::React { emoji } if member.reacted.take(1.0) => {
                 let emoji: String = emoji.chars().take(8).collect();
                 self.broadcast(&ServerMessage::Reaction { id, emoji });
             }
-            ClientMessage::Hand { up } => {
+            ClientMessage::Hand { up } if member.gestured.take(1.0) => {
                 member.raise(up);
                 self.announce(id);
             }
-            ClientMessage::Rename { name } => {
+            ClientMessage::Rename { name } if member.gestured.take(1.0) => {
                 let name = clean(&name, 60);
                 if !name.is_empty() {
                     member.name = name;
                     self.announce(id);
                 }
             }
+            ClientMessage::React { .. }
+            | ClientMessage::Hand { .. }
+            | ClientMessage::Rename { .. } => {}
             ClientMessage::Notes => self.notes(id),
             // Saying the same again is not worth a message to everybody.
             ClientMessage::Weak { on } => {
@@ -1245,13 +1368,14 @@ impl Room {
                 self.check_agent_keys();
             }
             ClientMessage::Admit { id: guest, ok } => {
+                let full = self.is_full();
                 let Some(seat) = self.member(guest).and_then(Member::seat) else {
                     return;
                 };
                 if !seat.waiting {
                     return;
                 }
-                if ok {
+                if ok && !full {
                     seat.waiting = false;
                     self.enter(guest);
                     self.knocking();
@@ -1259,7 +1383,7 @@ impl Room {
                     self.send(
                         guest,
                         &ServerMessage::Refused {
-                            reason: Refusal::Denied,
+                            reason: if ok { Refusal::Full } else { Refusal::Denied },
                         },
                     );
                     self.remove(guest);
@@ -1285,6 +1409,7 @@ impl Room {
         if member.wrote.1 > CHAT_PER_WINDOW {
             return false;
         }
+        let ip = member.from.ip;
         let chat = Chat {
             id: chat_id,
             from: id,
@@ -1310,7 +1435,12 @@ impl Room {
                 .collect();
             langs.sort();
             langs.dedup();
+            let cost = chat.text.chars().count().div_ceil(TEXT_CHARS) as f64;
             for lang in langs {
+                // Without a budget everybody reads the original.
+                if !self.may_write(ip, cost) {
+                    break;
+                }
                 let (ctx, control, text) =
                     (self.ctx.clone(), self.control.clone(), chat.text.clone());
                 let meeting = self.meeting.clone();
@@ -1336,22 +1466,29 @@ impl Room {
         true
     }
 
+    /// Whether the text models may do this much more for a visitor in this meeting.
+    fn may_write(&mut self, ip: IpAddr, cost: f64) -> bool {
+        self.texts.left() >= cost && self.ctx.texts.take(ip, cost) && self.texts.take(cost)
+    }
+
     fn notes(&mut self, id: PeerId) {
-        let Some(lang) = self.member(id).map(|m| m.lang) else {
+        let lines = self.lines.iter().rev();
+        let lines = lines.map(|l| format!("{}: {}\n", l.name, l.text.trim()));
+        let chats = self.chat.iter().rev();
+        let chats = chats.map(|c| format!("{} (chat): {}\n", c.name, c.text));
+        let text = newest(lines, NOTES_SPEECH) + &newest(chats, NOTES_CHAT);
+        let cost = 10.0 + (text.chars().count() / (5 * TEXT_CHARS)) as f64;
+
+        let hurry = self.notes_at.is_some_and(|t| t.elapsed() < NOTES_PAUSE);
+        let Some(member) = self.member(id) else {
             return;
         };
-        if self.notes_at.is_some_and(|t| t.elapsed() < NOTES_PAUSE) {
+        let (lang, ip) = (member.lang, member.from.ip);
+        if hurry || !member.noted.take(1.0) || !self.may_write(ip, cost) {
             let (text, error) = (None, Some("busy".to_string()));
             return self.send(id, &ServerMessage::Notes { text, error });
         }
         self.notes_at = Some(Instant::now());
-        let mut text = String::new();
-        for line in &self.lines {
-            text.push_str(&format!("{}: {}\n", line.name, line.text.trim()));
-        }
-        for chat in &self.chat {
-            text.push_str(&format!("{} (chat): {}\n", chat.name, chat.text));
-        }
         let (ctx, control) = (self.ctx.clone(), self.control.clone());
         let meeting = self.meeting.clone();
         tokio::spawn(async move {
@@ -1874,6 +2011,19 @@ impl Speech {
         }
         self.scribe.as_ref() == Some(target)
     }
+}
+
+/// The newest of these texts, in their order, with at most this many characters.
+fn newest(texts: impl Iterator<Item = String>, mut most: usize) -> String {
+    let fits = |text: &String| {
+        let length = text.chars().count();
+        let fits = length <= most;
+        most = most.saturating_sub(length);
+        fits
+    };
+    let mut kept: Vec<_> = texts.take_while(fits).collect();
+    kept.reverse();
+    kept.concat()
 }
 
 /// Adds the next words. After a pause a provider starts a new sentence without the space before it.

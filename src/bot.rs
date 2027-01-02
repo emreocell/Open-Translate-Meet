@@ -1,6 +1,6 @@
 //! A plain WebSocket for voice bots, so they need no WebRTC. See docs/BOTS.md.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,11 +14,12 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use crate::audio::{VOICE_RATE, VoiceIn, pcm_from_bytes, pcm_to_bytes};
-use crate::hub::{Agent, Hub};
+use crate::hub::{Agent, Caller, Hub};
+use crate::limits::Budget;
 use crate::room::log::Entry;
 use crate::room::protocol::Refusal;
 use crate::room::{Control, Handle, PeerId};
-use crate::server::{App, bearer};
+use crate::server::{App, MESSAGES, bearer, weight};
 use crate::translate::resample;
 
 #[derive(Deserialize)]
@@ -74,7 +75,7 @@ pub async fn connect(
     let token = bearer(&headers).map(String::from);
     upgrade
         .max_message_size(1 << 20)
-        .on_upgrade(move |socket| run(app.hub, token, socket))
+        .on_upgrade(move |socket| run(app.hub, token, ip, socket))
 }
 
 async fn fail(mut socket: WebSocket, error: &str) {
@@ -84,6 +85,9 @@ async fn fail(mut socket: WebSocket, error: &str) {
         ))
         .await;
     let _ = socket.send(Message::Close(None)).await;
+    // Closing with something unread can throw away what was just sent, so this waits for the answer.
+    let end = async { while let Some(Ok(_)) = socket.recv().await {} };
+    let _ = tokio::time::timeout(Duration::from_secs(2), end).await;
 }
 
 /// As browsers get it, such as `full`
@@ -92,7 +96,7 @@ fn word(reason: Refusal) -> String {
     reason.as_str().unwrap_or("refused").into()
 }
 
-async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
+async fn run(hub: Arc<Hub>, header: Option<String>, ip: IpAddr, mut socket: WebSocket) {
     let first = timeout(Duration::from_secs(10), socket.recv()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
         return;
@@ -111,9 +115,10 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
     let Some(scope) = scope.filter(|s| s.covers(&room)) else {
         return fail(socket, "this key does not open that room").await;
     };
+    let caller = Caller { scope, ip };
     let (hears, mut heard) = mpsc::channel(512);
     let joined = hub
-        .join_agent(&room, &scope, &name, &language, listen.then_some(hears))
+        .join_agent(&room, &caller, &name, &language, listen.then_some(hears))
         .await;
     let (id, agent) = match joined {
         Ok(joined) => joined,
@@ -132,6 +137,7 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
     let (looks, mut looked) = mpsc::channel(4);
     let log = agent.handle.log.clone();
     let mut seen = log.last();
+    let mut budget = Budget::new(MESSAGES);
     let mut alive = tokio::time::interval(Duration::from_secs(20));
     'meeting: loop {
         tokio::select! {
@@ -179,6 +185,10 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
                     let _ = agent.voice.send(VoiceIn::Pcm(pcm_from_bytes(&data)));
                 }
                 Some(Ok(Message::Text(text))) => {
+                    if !budget.take(weight(text.len())) {
+                        hub.leave_agent(&id);
+                        return fail(socket, "too many messages").await;
+                    }
                     let reply = match serde_json::from_str(&text) {
                         Ok(BotMessage::Leave) => break,
                         Ok(BotMessage::Look { who, screen }) => {

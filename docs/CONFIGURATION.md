@@ -46,7 +46,7 @@ A setting can come from three places. The first one that has it wins:
 | `OTM_TUNNEL_TOKEN` | | Token of your own Cloudflare Tunnel, for an address that stays the same. |
 | `OTM_TAILSCALE` | `false` | `otm --tailscale` gives the server an HTTPS address in your own Tailscale network. See [Deployment](DEPLOYMENT.md#on-your-tailscale-network). |
 | `OTM_STUN` | with a tunnel | STUN server that finds a way for audio and video through a home router, such as `stun.cloudflare.com:3478`. |
-| `OTM_TRUST_PROXY` | `false` | Read visitor addresses from `X-Forwarded-For`. Only behind your own proxy. |
+| `OTM_TRUST_PROXY` | `false` | Read visitor addresses from `X-Forwarded-For`. Only behind your own proxy, and needed there: without it all visitors share one address and [its limits](../SECURITY.md#limits). |
 
 ## Meetings and access
 
@@ -57,8 +57,8 @@ A setting can come from three places. The first one that has it wins:
 | `OTM_ADMIN_KEY` | | Turns on [`/api/admin`](#keys-while-the-server-runs), which shows how busy the server is and changes its Gemini keys. |
 | `OTM_BOOKING_URL` | | Page where people can book a meeting with you. Puts a button on the start page. |
 | `OTM_EMBED_ORIGINS` | | Sites that may embed meetings, separated by commas. |
-| `OTM_MAX_PARTICIPANTS` | `50` | People in one room. |
-| `OTM_ROOM_TTL_HOURS` | `72` | How long an empty room stays available. |
+| `OTM_MAX_PARTICIPANTS` | `50` | People in one room. Hosts always get in, and people who wait at the door do not count. |
+| `OTM_ROOM_TTL_HOURS` | `72` | How long an empty room stays available. One that nobody ever entered goes after an hour, unless it was made with `OTM_CREATE_KEY` or `OTM_API_KEY`. |
 | `OTM_BRAND` | `Open Translate Meet` | Name shown in the app. |
 | `OTM_THEME` | `sky` | Colors for people who have not picked any: `sky`, `dusk`, `forest`, `ember`, `rose` or `graphite`. |
 | `OTM_DATA_DIR` | `data` | Certificates and the list of rooms. |

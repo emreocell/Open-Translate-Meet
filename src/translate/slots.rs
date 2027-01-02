@@ -6,13 +6,24 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
 use tokio::time::Instant;
 
 /// What interpreters, writers and voices need to know about the meeting they work for.
-#[derive(Default)]
 pub struct Meeting {
     paid_only: AtomicBool,
+    /// Texts that are written for it at the same time. The others wait, so that one meeting does not
+    /// keep the text models from all others
+    pub writing: Semaphore,
+}
+
+impl Default for Meeting {
+    fn default() -> Self {
+        Self {
+            paid_only: AtomicBool::default(),
+            writing: Semaphore::new(8),
+        }
+    }
 }
 
 impl Meeting {

@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::middleware::Next;
@@ -17,10 +17,11 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, timeout};
 use tower_http::compression::CompressionLayer;
 
-use crate::hub::Hub;
-use crate::net::RateLimit;
+use crate::config::Config;
+use crate::hub::{Hub, Scope};
+use crate::limits::{Budget, Rate, RateLimit};
 use crate::room::protocol::{ClientMessage, LANGUAGES};
-use crate::room::{Control, look};
+use crate::room::{Control, Origin, look};
 use crate::same_secret;
 
 #[derive(rust_embed::RustEmbed)]
@@ -90,27 +91,30 @@ async fn headers(csp: HeaderValue, request: Request, next: Next) -> Response {
     response
 }
 
+pub fn client_ip(config: &Config, headers: &HeaderMap, socket: SocketAddr) -> IpAddr {
+    // cloudflared runs on this computer and says who is on the other end.
+    if config.tunneling()
+        && socket.ip().is_loopback()
+        && let Some(ip) = headers.get("cf-connecting-ip")
+        && let Some(ip) = ip.to_str().ok().and_then(|ip| ip.parse().ok())
+    {
+        return ip;
+    }
+    // So does Tailscale, in the header that other proxies use.
+    let proxied = config.trust_proxy || (config.tailscale && socket.ip().is_loopback());
+    if proxied
+        && let Some(list) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+        // The last entry is the one our own proxy added. The rest can be made up.
+        && let Some(ip) = list.rsplit(',').next().and_then(|ip| ip.trim().parse().ok())
+    {
+        return ip;
+    }
+    socket.ip()
+}
+
 impl App {
     pub fn client_ip(&self, headers: &HeaderMap, socket: SocketAddr) -> IpAddr {
-        // cloudflared runs on this computer and says who is on the other end.
-        if self.hub.config.tunneling()
-            && socket.ip().is_loopback()
-            && let Some(ip) = headers.get("cf-connecting-ip")
-            && let Some(ip) = ip.to_str().ok().and_then(|ip| ip.parse().ok())
-        {
-            return ip;
-        }
-        // So does Tailscale, in the header that other proxies use.
-        let config = &self.hub.config;
-        let proxied = config.trust_proxy || (config.tailscale && socket.ip().is_loopback());
-        if proxied
-            && let Some(list) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok())
-            // The last entry is the one our own proxy added. The rest can be made up.
-            && let Some(ip) = list.rsplit(',').next().and_then(|ip| ip.trim().parse().ok())
-        {
-            return ip;
-        }
-        socket.ip()
+        client_ip(&self.hub.config, headers, socket)
     }
 
     /// Where the visitor is, as Cloudflare says. Anybody else could make it up.
@@ -187,15 +191,17 @@ async fn create(
     if !app.limits.allow(ip, "create", 30, Duration::from_secs(600)) {
         return refuse(StatusCode::TOO_MANY_REQUESTS, "tooManyTries");
     }
-    if let Some(key) = &app.hub.config.create_key
-        && !same_secret(key, new.create_key.as_deref().unwrap_or_default())
-    {
+    let master = bearer(&headers).and_then(|key| app.hub.authorize(key));
+    let given = new.create_key.as_deref().unwrap_or_default();
+    let create_key = app.hub.config.create_key.as_deref();
+    let keyed =
+        master == Some(Scope::Everything) || create_key.is_some_and(|key| same_secret(key, given));
+    if create_key.is_some() && !keyed {
         return refuse(StatusCode::FORBIDDEN, "createKey");
     }
-    match app
-        .hub
-        .create(new.name.as_deref(), new.password.as_deref(), new.lobby)
-    {
+    let (name, password) = (new.name.as_deref(), new.password.as_deref());
+    // Strangers open a room right after they made it. With a key it can be for next week.
+    match app.hub.create(name, password, new.lobby, keyed) {
         Some(created) => (StatusCode::CREATED, Json(created)).into_response(),
         None => refuse(StatusCode::SERVICE_UNAVAILABLE, "full"),
     }
@@ -235,7 +241,7 @@ async fn join(
     }
     upgrade
         .max_message_size(look::MAX_MESSAGE)
-        .on_upgrade(move |socket| session(app, id, paid_only, socket))
+        .on_upgrade(move |socket| session(app, id, Origin { ip, paid_only }, socket))
 }
 
 /// What a browser says is short. Only a picture that an AI asked for may be larger.
@@ -244,7 +250,19 @@ const MESSAGE: usize = 256 * 1024;
 /// The app pings every 10 seconds. Silence for this long means the network is gone.
 const SILENCE: Duration = Duration::from_secs(30);
 
-async fn session(app: App, room: String, paid_only: bool, mut socket: WebSocket) {
+/// How much a browser or a bot may write: far more than any needs, also in the busy moment when a
+/// large meeting begins. Whoever goes on after that is no person.
+pub const MESSAGES: Rate = Rate {
+    most: 200.0,
+    per_second: 20.0,
+};
+
+/// A long message takes time to read, so it counts as several.
+pub fn weight(length: usize) -> f64 {
+    1.0 + (length / (32 * 1024)) as f64
+}
+
+async fn session(app: App, room: String, from: Origin, mut socket: WebSocket) {
     let first = timeout(Duration::from_secs(10), socket.recv()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
         return;
@@ -265,7 +283,7 @@ async fn session(app: App, room: String, paid_only: bool, mut socket: WebSocket)
             };
             Control::Join {
                 hello,
-                paid_only,
+                from,
                 out: out.clone(),
                 reply,
             }
@@ -280,6 +298,7 @@ async fn session(app: App, room: String, paid_only: bool, mut socket: WebSocket)
 
     let mut last = Instant::now();
     let mut pictures = 0;
+    let mut budget = Budget::new(MESSAGES);
     loop {
         tokio::select! {
             message = outbox.recv() => match message {
@@ -304,6 +323,19 @@ async fn session(app: App, room: String, paid_only: bool, mut socket: WebSocket)
                         break;
                     }
                     pictures -= 1;
+                }
+                let length = match &message {
+                    Some(Ok(Message::Text(text))) => text.len(),
+                    Some(Ok(Message::Binary(data))) => data.len(),
+                    _ => 0,
+                };
+                if !budget.take(weight(length)) {
+                    let frame = CloseFrame {
+                        code: close_code::POLICY,
+                        reason: "too many messages".into(),
+                    };
+                    let _ = socket.send(Message::Close(Some(frame))).await;
+                    break;
                 }
                 match message {
                     Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
