@@ -185,6 +185,14 @@ pub struct Config {
     )]
     pub openai_api_key: Vec<String>,
 
+    /// Names and terms for every meeting, separated by commas: `Webioo, sprint = tr: koşu`
+    #[arg(long, env = "OTM_GLOSSARY", value_delimiter = ',')]
+    pub glossary: Vec<String>,
+
+    /// File with more of them, one per line
+    #[arg(long, env = "OTM_GLOSSARY_FILE")]
+    pub glossary_file: Option<String>,
+
     /// Translation sessions that may run at once, across all rooms. This caps what you spend
     #[arg(long, env = "OTM_MAX_SESSIONS", default_value_t = 32)]
     pub max_sessions: usize,
@@ -192,6 +200,10 @@ pub struct Config {
     /// People allowed in one room
     #[arg(long, env = "OTM_MAX_PARTICIPANTS", default_value_t = 50)]
     pub max_participants: usize,
+
+    /// Memory for files that people send in chats, in MB, for all meetings together. 0 turns files off
+    #[arg(long, env = "OTM_FILES_MB", default_value_t = 200)]
+    pub files_mb: usize,
 
     /// Hours an empty room stays available
     #[arg(long, env = "OTM_ROOM_TTL_HOURS", default_value_t = 72)]
@@ -328,6 +340,7 @@ impl Config {
             &mut self.text_model,
             &mut self.text_url,
             &mut self.text_key,
+            &mut self.glossary_file,
             &mut self.create_key,
             &mut self.api_key,
             &mut self.admin_key,

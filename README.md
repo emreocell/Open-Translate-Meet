@@ -113,10 +113,13 @@ Allow your site on the server first, with `OTM_EMBED_ORIGINS`. See [Embedding](d
 | | |
 | --- | --- |
 | **In the meeting** | Screen sharing, chat, raised hands and animated reactions. Grid or speaker view, full screen, and any picture large with one tap. |
+| **Your picture** | Blur your background, or put a scene or your own picture behind you. It is made on your device, and the server never sees your room. |
+| **Files** | Pictures and documents in the chat. Their content is checked, and they are never written to a disk. |
+| **Your words** | A list of names and terms, so that the interpreter gets your product names right. |
 | **While you work** | A mini window shows who speaks, or the shared screen. Push to talk and other shortcuts: press `?` to see them. |
 | **On a phone** | Front and back camera, a QR code that brings it into the meeting on your screen, and a data saver for weak connections. |
 | **Sound** | Noise suppression, a hint when you talk while muted, and a volume for each person. |
-| **Privacy** | Waiting room, passwords and a lock. The server never writes chat or transcripts to its disk. |
+| **Privacy** | Waiting room, passwords and a lock. The server never writes chat, files or transcripts to its disk. |
 | **To keep** | Hosts record the meeting to their own computer, and everybody sees that while it runs. |
 
 <img src="docs/images/host.webp" alt="A host puts Lucía in front for everyone and opens the menu with mute, camera off and remove" width="100%">
@@ -175,7 +178,7 @@ Model names are settings, so a new model needs no new version. Name several and 
 ## Good to know
 
 - Media is encrypted on the way, but not end to end. The server has to hear speech to have it interpreted. See [Security](SECURITY.md).
-- The server records nothing. Chat and transcripts live in memory and disappear with the meeting. A host can record in their own browser, and everybody sees that while it runs.
+- The server records nothing. Chat, files and transcripts live in memory and disappear with the meeting. A host can record in their own browser, and everybody sees that while it runs.
 - One server holds many meetings, but a meeting lives on one server. Rooms take up to 50 people by default.
 - Blocking somebody works per browser, and a private window gets around it. Turn on the waiting room when it matters.
 - Made for current versions of Chrome, Edge, Firefox and Safari. Every change is tested with real calls in Chromium and Firefox.

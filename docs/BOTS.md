@@ -23,7 +23,7 @@ Then ask: *"Join the meeting abc-defg-hij as Scribe, listen, and answer question
 
 | Tool | |
 | --- | --- |
-| `create_meeting` | Start a meeting and get its links. Master key only. |
+| `create_meeting` | Start a meeting and get its links, with its own `glossary` if you like. Master key only. |
 | `list_meetings` | Meetings that are running, and who is in them. |
 | `get_meeting` | Who is in one meeting, without joining. |
 | `join_meeting` | Join, and get the `agent_id` the tools below need. |
@@ -78,7 +78,7 @@ Put the key into the header, or into a `token` field when your client cannot set
 | binary, only with `"listen": true` | 4 bytes with the speaker's id, little-endian, then 16-bit mono samples at `output_rate`. |
 | `{"type":"said","id":3,"name":"Ada","lang":"en","text":"..."}` | What somebody said, up to a pause. With `"continues":true` it goes on with their last one. |
 | `{"type":"speech","say_id":1,"result":"finished"}` | What became of your first `say`, see above. |
-| `{"type":"chat","from":3,"name":"Ada","text":"..."}` | A chat message. |
+| `{"type":"chat","from":3,"name":"Ada","text":"..."}` | A chat message. When a file came with it, `"file":{"name":"plan.pdf","mime":"application/pdf","size":48213}` says so, and `text` can be empty. Bots cannot open files. |
 | `{"type":"joined",...}` and `{"type":"left",...}` | People come and go. |
 | `{"type":"look","who":3,"name":"Ada","screen":false,"at":1766671402500,"image":"..."}` | The picture you asked for, a JPEG in base64. With `error` instead of the rest when there is none. |
 | `{"type":"error","error":"..."}` | With `removed` or `blocked` a host sent the bot away, and the connection closes. |
@@ -106,6 +106,8 @@ curl -X POST https://meet.example.com/api/rooms \
   -H 'Content-Type: application/json' \
   -d '{"name":"Weekly","password":null,"lobby":true,"createKey":"..."}'
 ```
+
+`"glossary":"Cloud Run\nsprint = tr: koşu"` adds [names and terms](PROVIDERS.md#names-and-terms), one per line. A list that is too long is refused with status 400.
 
 `OTM_API_KEY` in the header works as well, instead of `createKey`. A room made without either is for right now: it goes after an hour when nobody enters it.
 

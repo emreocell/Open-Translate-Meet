@@ -16,7 +16,7 @@ const person = (id: number, role: Role, over: Partial<Person> = {}): Person => (
   handAt: null,
   silenced: false,
   weak: false,
-  may: { mic: true, camera: true, screen: true, chat: true },
+  may: { mic: true, camera: true, screen: true, chat: true, files: true },
   away: false,
   ...over,
 })

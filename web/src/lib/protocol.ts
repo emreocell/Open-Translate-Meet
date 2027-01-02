@@ -6,7 +6,7 @@ export type Track = 'mic' | 'camera' | 'screen' | 'screenAudio' | 'interpreter'
 export type Role = 'host' | 'cohost' | 'guest' | 'agent'
 /** What guests need permission for */
 export type Power = 'mic' | 'camera' | 'screen' | 'chat'
-export type Allowed = Record<Power, boolean>
+export type Allowed = Record<Power | 'files', boolean>
 /** One picture: somebody's camera or their shared screen */
 export interface Spot {
   id: PeerId
@@ -75,6 +75,17 @@ export interface Chat {
   text: string
   lang: string
   translations: Record<string, string>
+  file?: SentFile
+}
+
+export interface SentFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+  /** Of a picture */
+  width?: number
+  height?: number
 }
 
 export interface Slot {
@@ -100,6 +111,8 @@ export interface Features {
   speech: boolean
   transcripts: boolean
   text: boolean
+  /** The largest file somebody can send, in bytes. 0 when this server takes none */
+  files: number
 }
 
 export interface Knock {
@@ -117,6 +130,8 @@ export type ServerMessage =
       type: 'welcome'
       id: PeerId
       resume: string
+      /** Opens the files of this meeting */
+      pass: string
       room: RoomInfo
       people: Person[]
       lines: Line[]
@@ -124,6 +139,8 @@ export type ServerMessage =
       features: Features
       knocking: Knock[]
       blocked: Blocked[]
+      /** Names and terms, one per line. Empty for guests */
+      glossary: string
     }
   | { type: 'offer'; sdp: string; uplink: Uplink }
   | { type: 'slots'; slots: Slot[] }
@@ -140,6 +157,7 @@ export type ServerMessage =
   | { type: 'stopped' | 'asked'; what: Power; by: string }
   | { type: 'chatDeleted'; id: number }
   | { type: 'blockedList'; people: Blocked[] }
+  | { type: 'glossary'; text: string }
   /** An AI asks to see one picture of your camera or your screen */
   | { type: 'look'; token: number; agent: PeerId; by: string; screen: boolean }
   /** The question of `look` is over: too late, or the AI is gone */
@@ -173,7 +191,7 @@ export type ClientMessage =
   | { type: 'language'; lang: string; spoken?: string | undefined; interpret: boolean }
   | { type: 'captions'; on: boolean }
   | { type: 'view'; want: [PeerId, Quality][] }
-  | { type: 'chat'; text: string }
+  | { type: 'chat'; text: string; file?: string }
   | { type: 'react'; emoji: string }
   | { type: 'hand'; up: boolean }
   | { type: 'rename'; name: string }
@@ -199,4 +217,5 @@ export type ClientMessage =
   | { type: 'settings'; locked: boolean; lobby: boolean; allowed: Allowed }
   | { type: 'renameRoom'; name: string }
   | { type: 'password'; password: string | null }
+  | { type: 'glossary'; text: string }
   | { type: 'end' }

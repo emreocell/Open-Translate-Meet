@@ -18,6 +18,8 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+#[path = "server/files.rs"]
+mod files;
 #[path = "server/mail.rs"]
 mod mail;
 
@@ -2802,4 +2804,170 @@ async fn rooms_for_later_are_made_with_a_key() {
     let guest = create(&closed, passphrase, None).await.unwrap();
     let backend = create(&closed, json!({}), Some(MASTER)).await.unwrap();
     lasts(&closed, &[&guest, &backend], &[true, true]).await;
+}
+
+/// What the next new connection tells the model about words, if it says anything
+async fn instructions(seen: &mut mpsc::UnboundedReceiver<Value>) -> String {
+    loop {
+        let message = timeout(Duration::from_secs(10), seen.recv()).await;
+        let message = message.expect("no new connection").unwrap();
+        if let Some(setup) = message.get("setup") {
+            let text = setup["systemInstruction"]["parts"][0]["text"].as_str();
+            return text.unwrap_or_default().to_string();
+        }
+    }
+}
+
+#[tokio::test]
+async fn names_and_terms_reach_the_interpreter() {
+    let (url, mut seen) = fake_gemini().await;
+    let server = Server::start(&[
+        ("GEMINI_API_KEY", "gemini-test-key"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+        ("OTM_GLOSSARY", "Acme Cloud, Webioo = not this"),
+    ])
+    .await;
+    let terms = "Webioo\npipeline = es: canalización\npipeline = tr: dağıtım hattı";
+    let room = server.create(json!({ "glossary": terms })).await;
+    let hello = json!({ "name": "Ada", "lang": "en", "hostKey": room.host_key });
+    let mut ada = server.join(&room.id, hello).await;
+    assert_eq!(ada.wait_for("welcome").await["glossary"], terms);
+    let mut bora = server.join(&room.id, guest("Bora", "tr")).await;
+    assert_eq!(bora.wait_for("welcome").await["glossary"], "");
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    bora.wait(interpreter("live")).await;
+    let told = instructions(&mut seen).await;
+    for word in ["Webioo", "Acme Cloud", "dağıtım hattı", "Bora", "Speaker"] {
+        assert!(told.contains(&format!("\"{word}\"")), "{word} in {told}");
+    }
+    for word in ["canalización", "not this"] {
+        assert!(!told.contains(word), "{word} in {told}");
+    }
+
+    // Guests cannot change it, and who comes and goes interrupts nobody.
+    bora.send(json!({ "type": "glossary", "text": "nonsense" }))
+        .await;
+    bora.until_pong().await;
+    let (_cem, _) = seated(&server, &room.id, guest("Cem", "tr")).await;
+    // A pause is over after 2.5 seconds, and the last words get 4 more.
+    sleep(Duration::from_millis(7500)).await;
+    talk(&mut speaker).await;
+    sleep(Duration::from_millis(500)).await;
+    assert!(seen.try_recv().is_err(), "the same interpreter goes on");
+
+    // A change comes with the next sentence.
+    ada.send(json!({ "type": "glossary", "text": " str0m \n\n" }))
+        .await;
+    assert_eq!(ada.wait_for("glossary").await["text"], "str0m");
+    sleep(Duration::from_millis(1000)).await;
+    assert!(seen.try_recv().is_err(), "the sentence is finished first");
+    sleep(Duration::from_millis(6500)).await;
+    talk(&mut speaker).await;
+    let told = instructions(&mut seen).await;
+    for word in ["str0m", "Acme Cloud", "Cem", "not this"] {
+        assert!(told.contains(&format!("\"{word}\"")), "{word} in {told}");
+    }
+    assert!(!told.contains("dağıtım"), "{told}");
+    let heard = bora.until_pong().await;
+    assert!(heard.iter().all(|m| m["type"] != "glossary"), "only hosts");
+}
+
+#[tokio::test]
+async fn names_and_terms_stay_with_the_room() {
+    let server = Server::start(&[]).await;
+    let long = vec!["term"; 101].join("s\n");
+    let (right, wrong) = (
+        "Öcel\nstr0m = str zero m",
+        json!({ "glossary": "x".repeat(201) }),
+    );
+    for (body, expected) in [
+        (&wrong, StatusCode::BAD_REQUEST),
+        (&json!({ "glossary": long }), StatusCode::CREATED),
+    ] {
+        let request = http().post(server.url("/api/rooms")).json(body);
+        assert_eq!(request.send().await.unwrap().status(), expected);
+    }
+    let mcp = Mcp::open(&server, MASTER).await;
+    assert!(mcp.call("create_meeting", wrong).await.is_err());
+    let made = mcp.call("create_meeting", json!({ "glossary": right }));
+    let made = made.await.unwrap();
+    let id = made["meeting_id"].as_str().unwrap();
+    let path = made["host_path"].as_str().unwrap();
+    let key = path.split_once("#host=").unwrap().1;
+    let host = json!({ "name": "Ada", "lang": "en", "hostKey": key });
+
+    let mut ada = server.join(id, host.clone()).await;
+    assert_eq!(ada.wait_for("welcome").await["glossary"], right);
+    // A co-host gets it as well, and can change it.
+    let (mut bora, number) = seated(&server, id, guest("Bora", "tr")).await;
+    ada.send(json!({ "type": "promote", "id": number, "on": true }))
+        .await;
+    assert_eq!(bora.wait_for("glossary").await["text"], right);
+    bora.send(json!({ "type": "glossary", "text": "Webioo" }))
+        .await;
+    assert_eq!(ada.wait_for("glossary").await["text"], "Webioo");
+
+    sleep(Duration::from_millis(1500)).await;
+    let data = server.data.to_str().unwrap();
+    let again = Server::start(&[("OTM_DATA_DIR", data)]).await;
+    let mut ada = again.join(id, host).await;
+    assert_eq!(ada.wait_for("welcome").await["glossary"], "Webioo");
+}
+
+#[tokio::test]
+async fn names_and_terms_reach_chat_notes_and_other_providers() {
+    let (url, asked) = counting_text().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let speech = format!("ws://{}", listener.local_addr().unwrap());
+    let file = std::env::temp_dir().join(format!("otm-terms-{}.txt", free_port()));
+    std::fs::write(&file, "\u{feff}str0m\r\nsprint = tr: koşu, hızlı\r\n").unwrap();
+    let server = Server::start(&[
+        ("OTM_TEXT_URL", &url),
+        ("OTM_SPEECH", "bridge"),
+        ("OTM_SPEECH_URL", &speech),
+        ("OTM_GLOSSARY_FILE", file.to_str().unwrap()),
+    ])
+    .await;
+    std::fs::remove_file(&file).unwrap();
+    let room = server.create(json!({ "glossary": "Webioo" })).await;
+    let (mut bora, _) = seated(&server, &room.id, guest("Bora", "tr")).await;
+    let (mut ada, _) = seated(&server, &room.id, guest("Ada", "en")).await;
+    ada.send(json!({ "type": "chat", "text": "The SPRINT of Ada begins" }))
+        .await;
+    bora.wait(|m| m["translations"]["tr"] == "Hello").await;
+    // Each word costs, so a message only takes along what is in it.
+    let system = |body: &str| -> String {
+        let body: Value = serde_json::from_str(body).unwrap();
+        body["messages"][0]["content"].as_str().unwrap().into()
+    };
+    let told = system(&asked.lock().unwrap().last().unwrap().1);
+    assert!(told.contains("\"sprint\"") && told.contains("\"koşu, hızlı\""));
+    assert!(told.contains("\"Ada\"") && !told.contains("\"Bora\""));
+    assert!(!told.contains("Webioo") && !told.contains("str0m"));
+
+    bora.send(json!({ "type": "notes" })).await;
+    assert_eq!(bora.wait_for("notes").await["text"], "Hello");
+    let told = system(&asked.lock().unwrap().last().unwrap().1);
+    for word in ["Webioo", "str0m", "sprint", "koşu, hızlı", "Bora"] {
+        assert!(told.contains(&format!("\"{word}\"")), "{word} in {told}");
+    }
+
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut adapter = tokio_tungstenite::accept_async(stream).await.unwrap();
+    let start = adapter.next().await.unwrap().unwrap();
+    let start: Value = serde_json::from_str(start.to_text().unwrap()).unwrap();
+    assert_eq!(start["target"], "tr");
+    let terms = json!([
+        { "term": "Webioo" },
+        { "term": "str0m" },
+        { "term": "sprint", "translation": "koşu, hızlı" }
+    ]);
+    assert_eq!(start["glossary"], terms);
+    assert_eq!(start["names"], json!(["Bora", "Ada", "Speaker"]));
 }

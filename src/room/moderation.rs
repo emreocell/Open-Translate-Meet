@@ -50,7 +50,13 @@ impl Member {
             camera: self.may(Power::Camera, allowed),
             screen: self.may(Power::Screen, allowed),
             chat: self.may(Power::Chat, allowed),
+            files: self.may(Power::Files, allowed),
         }
+    }
+
+    /// Files come with a message, so whoever may not write may not send any either.
+    pub(super) fn may_send(&self, allowed: &Allowed) -> bool {
+        self.may(Power::Chat, allowed) && self.may(Power::Files, allowed)
     }
 }
 
@@ -169,6 +175,19 @@ impl Room {
                 self.keeper.set_password(password.as_deref());
                 self.broadcast(&ServerMessage::Room(self.info()));
             }
+            ClientMessage::Glossary { text } => {
+                // The app says what is too much before it sends anything.
+                let glossary = Glossary::from(text);
+                if glossary != self.rules.glossary {
+                    self.meeting.set_glossary(glossary.clone());
+                    self.rules.glossary = glossary;
+                    self.keeper.save(&self.rules);
+                }
+                let text = self.rules.glossary.to_string();
+                for id in self.managers() {
+                    self.send(id, &ServerMessage::Glossary { text: text.clone() });
+                }
+            }
             _ => {}
         }
     }
@@ -228,7 +247,7 @@ impl Room {
                 member.layers = [None; 3];
             }
             Power::Screen => member.screen = false,
-            Power::Chat => {}
+            Power::Chat | Power::Files => {}
         }
         self.send(
             id,
@@ -378,6 +397,8 @@ impl Room {
             let (people, blocked) = (self.knocks(), self.blocked_list());
             self.send(target, &ServerMessage::Knocking { people });
             self.send(target, &ServerMessage::BlockedList { people: blocked });
+            let text = self.rules.glossary.to_string();
+            self.send(target, &ServerMessage::Glossary { text });
         }
         self.changed(target);
         if !on {
@@ -405,7 +426,8 @@ impl Room {
             return;
         };
         if let Some(gone) = self.chat.remove(index) {
-            self.log.forget_chat(gone.from, &gone.text);
+            self.forget_file(&gone);
+            self.log.forget_chat(gone.id);
             self.broadcast(&ServerMessage::ChatDeleted { id: chat });
         }
     }

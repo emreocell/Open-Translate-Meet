@@ -12,6 +12,31 @@
 - `OTM_BOOKING_URL` puts a button on the start page that leads to your booking page.
 - A long name of a microphone or speaker no longer makes the sound settings wider than a phone.
 
+New in meetings:
+
+- Hosts can list names and terms that the interpreter, the chat and the notes should get right. `OTM_GLOSSARY` and `OTM_GLOSSARY_FILE` set a list for every meeting, and the API and MCP take one too. Adapters get `glossary` and `names`.
+- Blur your background, or replace it with a still, an animated scene or your own picture. It all happens on your device. If a background stops working, the camera turns off instead of showing your room.
+- Send pictures and files in the chat: with the button, by pasting or by dropping them. They stay in memory and go with their message or the meeting. Hosts can turn files off for guests, and `OTM_FILES_MB` sets the limit of the server.
+- Reloading the page brings you straight back to the meeting, with the same name, language, microphone and camera. A second tab still joins as another person.
+- The mini window works on phones and in Safari too, and is offered where the browser does not open it by itself.
+- Links to a server show a picture and a description. `robots.txt`, `sitemap.xml` and `llms.txt` tell search engines and AIs what it is. Meeting pages stay out of search engines, and unknown addresses answer 404.
+
+Safer and steadier:
+
+- One visitor can no longer use up translations, flood a meeting, fill the door or lock others out with wrong passwords.
+- An AI that a host removes or blocks is disconnected and hears nothing more.
+- Hosts always get into their own meeting, also when it is full.
+- Rooms nobody entered go after an hour, unless they were made with a key. `OTM_API_KEY` can now create rooms over REST.
+- After somebody who needs paid keys was in a meeting, free keys stay out of it until it is over.
+- Interpreters recover when all keys had trouble, translate short push-to-talk sentences at once and survive a change of provider. Two that start at the same moment no longer take the same key.
+- People who join later see which interpreters already work.
+- Others see at once when somebody closes the page.
+- Transcript and chat survive lost connections and stay out of the next meeting. Messages that could not be sent stay in the box.
+- A password that was set at the last moment is asked for.
+- New notes open where you can read them, and notices about messages leave when you open the chat.
+- Recordings respect whom you muted or turned down.
+- Opening a panel or a menu takes the keyboard there, and closing it brings it back. Small text in the Sky theme is easier to read.
+
 ## 1.0.0
 
 A new program under the old name. Nothing of the PHP version is left in it.

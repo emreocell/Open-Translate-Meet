@@ -13,6 +13,9 @@ const GROWS: Duration = Duration::from_secs(600);
 
 pub struct Pool<T> {
     lanes: Vec<Lane<T>>,
+    /// Work that starts at the same moment chooses one after the other. Otherwise all of it would
+    /// find the same lane idle
+    choosing: Mutex<()>,
 }
 
 struct Lane<T> {
@@ -150,6 +153,7 @@ impl<T> Pool<T> {
         });
         Arc::new(Self {
             lanes: lanes.collect(),
+            choosing: Mutex::default(),
         })
     }
 
@@ -168,6 +172,7 @@ impl<T> Pool<T> {
     /// The best lane for the next piece of work. `tried` holds the ones that just failed at it.
     /// Resting lanes are only used when there is nothing else at all.
     pub fn next(self: &Arc<Self>, fits: impl Fn(&T) -> bool, tried: &[usize]) -> Option<Turn<T>> {
+        let _alone = self.choosing.lock().unwrap();
         let at = self.best(fits, tried)?;
         let mut load = self.lanes[at].load.lock().unwrap();
         load.busy += 1;
@@ -311,6 +316,22 @@ mod tests {
         assert_eq!(used, [0, 1, 2]);
         let free = held.remove(1).at;
         assert_eq!(pool.next(any, &[]).unwrap().at, free);
+    }
+
+    #[test]
+    fn work_that_starts_at_the_same_moment_is_shared_too() {
+        for _ in 0..500 {
+            let (pool, start) = (pool(&[0, 0]), std::sync::Barrier::new(2));
+            let take = || {
+                start.wait();
+                pool.next(any, &[]).unwrap()
+            };
+            let (one, two) = std::thread::scope(|s| {
+                let (one, two) = (s.spawn(take), s.spawn(take));
+                (one.join().unwrap(), two.join().unwrap())
+            });
+            assert_ne!(one.at, two.at);
+        }
     }
 
     #[tokio::test(start_paused = true)]

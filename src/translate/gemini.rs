@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
 use super::{Dialect, Event, Reply, Target, decode_pcm, encode_pcm, parse};
+use crate::glossary::Hints;
 
 const HOST: &str = "wss://generativelanguage.googleapis.com";
 const PATH: &str = "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
@@ -58,7 +59,7 @@ impl Dialect for Gemini {
         true
     }
 
-    fn hello(&self, target: &Target) -> Vec<Message> {
+    fn hello(&self, target: &Target, hints: &Hints) -> Vec<Message> {
         let setup = match target {
             Target::Lang(lang) => {
                 let mut generation = json!({
@@ -69,13 +70,19 @@ impl Dialect for Gemini {
                     generation["speechConfig"] =
                         json!({ "voiceConfig": { "prebuiltVoiceConfig": { "voiceName": voice } } });
                 }
-                json!({
+                let mut setup = json!({
                     "model": format!("models/{}", self.model.trim_start_matches("models/")),
                     "generationConfig": generation,
                     "inputAudioTranscription": {},
                     "outputAudioTranscription": {}
-                })
+                });
+                let words = hints.prompt();
+                if !words.is_empty() {
+                    setup["systemInstruction"] = json!({ "parts": [{ "text": words }] });
+                }
+                setup
             }
+            // Nothing says that this model takes instructions.
             Target::Transcript => json!({
                 "model": format!("models/{TRANSCRIBE}"),
                 "generationConfig": { "responseModalities": ["TEXT"] },
@@ -147,6 +154,7 @@ impl Dialect for Gemini {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::glossary::{Glossary, Words};
 
     fn gemini() -> Gemini {
         Gemini {
@@ -167,7 +175,7 @@ mod tests {
 
     #[test]
     fn setup_matches_the_documented_shape() {
-        let hello = gemini().hello(&Target::Lang("tr".into()));
+        let hello = gemini().hello(&Target::Lang("tr".into()), &Hints::default());
         let setup = &parse(&hello[0]).unwrap()["setup"];
         assert_eq!(setup["model"], "models/gemini-4-live-translate");
         let generation = &setup["generationConfig"];
@@ -177,6 +185,33 @@ mod tests {
             "keeps the speaker's own voice"
         );
         assert!(setup["inputAudioTranscription"].is_object());
+        assert!(setup.get("systemInstruction").is_none());
+    }
+
+    #[test]
+    fn the_glossary_goes_into_the_instructions_of_the_translator() {
+        let words = Words {
+            own: Glossary::from("Cloud Run\ndeployment pipeline = es: canalización".to_string()),
+            ..Words::default()
+        };
+        let hints = words.hints(Some("es"));
+        let target = Target::Lang("es".into());
+        let hello = gemini().hello(&target, &hints);
+        let text = hints.prompt();
+        assert!(text.contains("\"deployment pipeline\" as \"canalización\""));
+        let expected = json!({ "setup": {
+            "model": "models/gemini-4-live-translate",
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "translationConfig": { "targetLanguageCode": "es", "echoTargetLanguage": false }
+            },
+            "systemInstruction": { "parts": [{ "text": text }] },
+            "inputAudioTranscription": {},
+            "outputAudioTranscription": {}
+        } });
+        assert_eq!(parse(&hello[0]).unwrap(), expected);
+        let hello = gemini().hello(&Target::Transcript, &hints);
+        assert!(!hello[0].to_text().unwrap().contains("Cloud Run"));
     }
 
     #[test]

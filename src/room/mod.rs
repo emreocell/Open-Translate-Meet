@@ -1,5 +1,6 @@
 //! A meeting. One task owns everything in it, so nothing here needs a lock.
 
+mod files;
 mod letters;
 pub mod log;
 pub mod look;
@@ -20,6 +21,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::audio::{FRAME_TICKS, Gate, SpeechDecoder, SpeechGate, VoiceIn, spawn_voice};
 use crate::config::Config;
+use crate::files::{self as sent, File, Space};
+use crate::glossary::{self, Glossary};
 use crate::limits::{Budget, Budgets, Rate, visitor};
 use crate::mail::Mailer;
 use crate::net::{MediaNet, Packet};
@@ -27,7 +30,8 @@ use crate::say::Stop;
 use crate::text::TextEngine;
 use crate::translate::{self, Engine, Input, Meeting, State, Target};
 use crate::voice::Voices;
-use log::{Entry, Log};
+use files::{Kept, Pass, Ticket};
+use log::{Attachment, Entry, Log};
 pub use moderation::BlockedDevice;
 use peer::{Frame, LAYERS, Peer};
 pub use protocol::PeerId;
@@ -101,10 +105,15 @@ pub struct Context {
     pub net: Arc<MediaNet>,
     ai: RwLock<Arc<Ai>>,
     pub max_participants: usize,
+    /// Names and terms that count in every meeting
+    glossary: Glossary,
     /// What each visitor may still have translated, over all meetings
     texts: Budgets,
     /// Only when the server has a mail account
     pub mail: Option<Arc<Mailer>>,
+    pub files: Arc<Space>,
+    /// How much of them each visitor may still fetch, in MB
+    pub served: Budgets,
 }
 
 /// Where somebody comes from
@@ -135,13 +144,16 @@ impl Ai {
 }
 
 impl Context {
-    pub fn new(net: Arc<MediaNet>, ai: Ai, max_participants: usize) -> Self {
+    pub fn new(net: Arc<MediaNet>, ai: Ai, config: &Config, glossary: Glossary) -> Self {
         Self {
             net,
             ai: RwLock::new(Arc::new(ai)),
-            max_participants,
+            max_participants: config.max_participants,
+            glossary,
             texts: Budgets::new(TEXTS_PER_VISITOR),
             mail: None,
+            files: Space::new(config.files_mb.saturating_mul(sent::MB)),
+            served: Budgets::new(sent::SERVED),
         }
     }
 
@@ -164,6 +176,7 @@ pub struct Rules {
     pub lobby: bool,
     pub allowed: Allowed,
     pub blocked: Vec<BlockedDevice>,
+    pub glossary: Glossary,
 }
 
 /// What the room asks its owner to do.
@@ -277,6 +290,23 @@ pub enum Control {
     People {
         reply: oneshot::Sender<Vec<Person>>,
     },
+    /// Somebody with this pass wants to send a file of this size
+    Upload {
+        pass: String,
+        ip: IpAddr,
+        size: usize,
+        reply: oneshot::Sender<Result<Ticket, sent::Refusal>>,
+    },
+    Uploaded {
+        by: PeerId,
+        file: File,
+        reply: oneshot::Sender<Result<SentFile, sent::Refusal>>,
+    },
+    File {
+        pass: String,
+        id: String,
+        reply: oneshot::Sender<Result<files::Opened, sent::Refusal>>,
+    },
 }
 
 /// A cheap reference to a running room.
@@ -293,6 +323,7 @@ struct Seat {
     /// Changes with every connection, so messages from an old one can be told apart
     number: u32,
     resume: String,
+    pass: Pass,
     /// Without a connection, and when the seat is given up
     away: Option<Instant>,
     waiting: bool,
@@ -486,6 +517,7 @@ pub struct Room {
     next_id: u64,
     lines: VecDeque<Line>,
     chat: VecDeque<Chat>,
+    files: Vec<Kept>,
     log: Arc<Log>,
     speaking: Vec<PeerId>,
     empty_since: Option<Instant>,
@@ -515,6 +547,10 @@ impl Room {
             log: log.clone(),
             meeting: Arc::default(),
         };
+        handle.meeting.set_quietly(|words| {
+            words.own = rules.glossary.clone();
+            words.server = ctx.glossary.clone();
+        });
         let room = Room {
             ctx,
             meeting: handle.meeting.clone(),
@@ -528,6 +564,7 @@ impl Room {
             next_id: 1,
             lines: VecDeque::new(),
             chat: VecDeque::new(),
+            files: vec![],
             log,
             speaking: Vec::new(),
             empty_since: Some(Instant::now()),
@@ -704,8 +741,8 @@ impl Room {
                 let (ticks, talkspurt) = member.voice_clock.next(now);
                 self.audio(id, Track::Mic, &frame, ticks, now, true, talkspurt);
             }
-            Control::AgentChat { id, text } => drop(self.say(id, text)),
-            Control::AgentWrites { id, text, reply } => drop(reply.send(self.say(id, text))),
+            Control::AgentChat { id, text } => drop(self.say(id, text, None)),
+            Control::AgentWrites { id, text, reply } => drop(reply.send(self.say(id, text, None))),
             Control::AgentHand { id, up } => {
                 if let Some(member) = self.member(id)
                     && member.gestured.take(1.0)
@@ -767,6 +804,14 @@ impl Room {
                     .collect();
                 let _ = reply.send(people);
             }
+            Control::Upload {
+                pass,
+                ip,
+                size,
+                reply,
+            } => drop(reply.send(self.upload(&pass, ip, size))),
+            Control::Uploaded { by, file, reply } => drop(reply.send(self.uploaded(by, file))),
+            Control::File { pass, id, reply } => drop(reply.send(self.file(&pass, &id))),
         }
     }
 
@@ -845,6 +890,7 @@ impl Room {
                 peer: None,
                 number,
                 resume: crate::secret(24),
+                pass: Pass::new(),
                 away: None,
                 waiting,
                 want: HashMap::new(),
@@ -1018,20 +1064,22 @@ impl Room {
 
     fn welcome(&mut self, id: PeerId) {
         let is_host = self.member(id).is_some_and(|m| m.role.manages());
-        let (knocking, blocked) = if is_host {
-            (self.knocks(), self.blocked_list())
+        let (knocking, blocked, glossary) = if is_host {
+            let glossary = self.rules.glossary.to_string();
+            (self.knocks(), self.blocked_list(), glossary)
         } else {
-            (vec![], vec![])
+            (vec![], vec![], String::new())
         };
-        let resume = self
+        let keys = self
             .member(id)
             .and_then(Member::seat)
-            .map(|s| s.resume.clone());
-        if let Some(resume) = resume {
+            .map(|s| (s.resume.clone(), s.pass.secret.clone()));
+        if let Some((resume, pass)) = keys {
             let ai = self.ctx.ai();
             let message = ServerMessage::Welcome {
                 id,
                 resume,
+                pass,
                 room: self.info(),
                 people: self
                     .members
@@ -1046,10 +1094,12 @@ impl Room {
                     transcripts: ai.speech.transcribes(),
                     text: ai.text.enabled(),
                     mail: self.ctx.mail.is_some(),
+                    files: self.ctx.files.largest(),
                 },
                 mail: self.mail_state(id),
                 knocking,
                 blocked,
+                glossary,
             };
             let (peer, offer) = Peer::new(id, self.ctx.net.clone(), self.packets.clone());
             if let Some(member) = self.member(id) {
@@ -1097,6 +1147,7 @@ impl Room {
         self.close_line(id);
         self.hand_over(id);
         let member = self.members.remove(index);
+        self.clear_unsent(Instant::now());
         if member.role == Role::Agent {
             self.log.dismiss(id, Refusal::Removed);
         }
@@ -1133,6 +1184,7 @@ impl Room {
     /// Recomputes who needs which streams and translations.
     fn refresh(&mut self) {
         self.watch_door();
+        self.learn_names();
         // Their words stay in the transcript and the chat when they go, and this stays with them,
         // until the room is empty and forgets everything.
         let paid_only =
@@ -1181,6 +1233,13 @@ impl Room {
         for id in ids {
             self.sync(id);
         }
+    }
+
+    /// Models hear who is here, so that they get the names right.
+    fn learn_names(&mut self) {
+        let here = self.members.iter().filter(|m| m.seated());
+        let names = glossary::names(here.map(|m| m.name.as_str()));
+        self.meeting.set_quietly(|words| words.names = names);
     }
 
     fn sync(&mut self, id: PeerId) {
@@ -1361,9 +1420,13 @@ impl Room {
                     self.sync(id);
                 }
             }
-            ClientMessage::Chat { text } => {
-                if member.may(Power::Chat, &allowed) {
-                    self.say(id, text);
+            ClientMessage::Chat { text, file } => {
+                let may = match file {
+                    Some(_) => member.may_send(&allowed),
+                    None => member.may(Power::Chat, &allowed),
+                };
+                if may {
+                    self.say(id, text, file);
                 }
             }
             ClientMessage::React { emoji } if member.reacted.take(1.0) => {
@@ -1378,6 +1441,7 @@ impl Room {
                 let name = clean(&name, 60);
                 if !name.is_empty() {
                     member.name = name;
+                    self.learn_names();
                     self.announce(id);
                 }
             }
@@ -1432,10 +1496,13 @@ impl Room {
     }
 
     /// Returns whether people can read it.
-    fn say(&mut self, id: PeerId, text: String) -> bool {
+    fn say(&mut self, id: PeerId, text: String, file: Option<String>) -> bool {
         let text: String = text.trim().chars().take(MAX_CHAT_CHARS).collect();
         let chat_id = self.id();
-        let Some(member) = self.member(id).filter(|_| !text.is_empty()) else {
+        let Some(member) = self
+            .member(id)
+            .filter(|_| !text.is_empty() || file.is_some())
+        else {
             return false;
         };
         if member.wrote.0.elapsed() > CHAT_WINDOW {
@@ -1445,23 +1512,37 @@ impl Room {
         if member.wrote.1 > CHAT_PER_WINDOW {
             return false;
         }
-        let ip = member.from.ip;
+        let (ip, name, lang) = (member.from.ip, member.name.clone(), member.spoken);
+        let file = match file {
+            Some(file) => match self.attach(id, &file) {
+                Some(file) => Some(file),
+                None => return false,
+            },
+            None => None,
+        };
         let chat = Chat {
             id: chat_id,
             from: id,
-            name: member.name.clone(),
+            name,
             at: now_ms(),
             text,
-            lang: member.spoken.into(),
+            lang: lang.into(),
             translations: BTreeMap::new(),
+            file,
         };
         self.broadcast(&ServerMessage::Chat(chat.clone()));
         self.log.push(Entry::Chat {
+            id: chat_id,
             from: id,
             name: chat.name.clone(),
             text: chat.text.clone(),
+            file: chat.file.as_ref().map(|f| Attachment {
+                name: f.name.clone(),
+                mime: f.mime,
+                size: f.size,
+            }),
         });
-        if self.ctx.ai().text.enabled() {
+        if self.ctx.ai().text.enabled() && !chat.text.is_empty() {
             let mut langs: Vec<&'static str> = self
                 .members
                 .iter()
@@ -1471,8 +1552,10 @@ impl Room {
                 .collect();
             langs.sort();
             langs.dedup();
-            let cost = chat.text.chars().count().div_ceil(TEXT_CHARS) as f64;
             for lang in langs {
+                let glossary = self.meeting.hints(lang).only_in(&chat.text).prompt();
+                let length = chat.text.chars().count() + glossary.chars().count();
+                let cost = length.div_ceil(TEXT_CHARS) as f64;
                 // Without a budget everybody reads the original.
                 if !self.may_write(ip, cost) {
                     break;
@@ -1481,7 +1564,9 @@ impl Room {
                     (self.ctx.clone(), self.control.clone(), chat.text.clone());
                 let meeting = self.meeting.clone();
                 tokio::spawn(async move {
-                    match ctx.ai().text.translate(&meeting, &text, lang).await {
+                    let ai = ctx.ai();
+                    let translated = ai.text.translate(&meeting, &text, lang, &glossary);
+                    match translated.await {
                         Ok(text) => {
                             let lang = lang.to_string();
                             let _ = control.send(Control::ChatTranslated {
@@ -1496,8 +1581,10 @@ impl Room {
             }
         }
         self.chat.push_back(chat);
-        if self.chat.len() > MAX_CHAT {
-            self.chat.pop_front();
+        if self.chat.len() > MAX_CHAT
+            && let Some(gone) = self.chat.pop_front()
+        {
+            self.forget_file(&gone);
         }
         true
     }
@@ -1511,7 +1598,7 @@ impl Room {
     fn for_notes(&self) -> (String, f64) {
         let lines = self.lines.iter().rev();
         let lines = lines.map(|l| format!("{}: {}\n", l.name, l.text.trim()));
-        let chats = self.chat.iter().rev();
+        let chats = self.chat.iter().rev().filter(|c| !c.text.is_empty());
         let chats = chats.map(|c| format!("{} (chat): {}\n", c.name, c.text));
         let text = newest(lines, NOTES_SPEECH) + &newest(chats, NOTES_CHAT);
         let cost = 10.0 + (text.chars().count() / (5 * TEXT_CHARS)) as f64;
@@ -2001,6 +2088,7 @@ impl Room {
             .map(|m| m.id)
             .collect();
         gone.into_iter().for_each(|id| self.remove(id));
+        self.clear_unsent(now);
         if self.empty_since.is_some_and(|t| now - t > EMPTY) {
             self.closing = true;
         }

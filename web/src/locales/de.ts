@@ -146,6 +146,39 @@ export default {
   previousPage: 'Vorherige Seite',
   nextPage: 'Nächste Seite',
   handRaised: 'Hand gehoben',
+  files: {
+    attach: 'Dateien senden',
+    drop: 'Dateien zum Senden hier ablegen',
+    chosen: 'Dateien zum Senden',
+    remove: (name: string) => `${name} entfernen`,
+    smaller: 'Bilder werden verkleinert. Wo und womit sie aufgenommen wurden, wird entfernt.',
+    sending: (name: string) => `${name} wird gesendet`,
+    open: (name: string) => `${name} öffnen`,
+    picture: (name: string) => `Bild: ${name}`,
+    save: 'Herunterladen',
+    download: (name: string) => `${name} herunterladen`,
+    expect: 'Öffne sie nur, wenn du sie erwartest.',
+    gone: 'Diese Datei ist nicht mehr da.',
+    failed: 'Diese Datei konnte nicht geladen werden. Versuch es noch einmal.',
+    power: 'Dateien senden',
+    notAllowed: 'Der Host hat Dateien für Gäste ausgeschaltet',
+    problems: {
+      tooLarge: (most: string) => `Dateien dürfen höchstens ${most} groß sein.`,
+      kind: 'Diese Art von Datei kann hier nicht gesendet werden.',
+      macros:
+        'Dieses Dokument enthält Makros oder eingebettete Objekte, die Schaden anrichten können. Speichere es ohne sie.',
+      empty: 'Diese Datei ist leer.',
+      tooMany:
+        'Das waren zu viele Dateien auf einmal. Warte eine Minute und versuch es noch einmal.',
+      meetingFull:
+        'In diesem Meeting ist kein Platz für weitere Dateien. Lösche eine Nachricht mit Datei, um Platz zu schaffen.',
+      serverFull:
+        'Der Server hat gerade keinen Platz für weitere Dateien. Versuch es später noch einmal.',
+      notAllowed: 'Der Host hat Dateien für Gäste ausgeschaltet.',
+      tooSlow: 'Das hat zu lange gedauert. Versuch es mit einer besseren Verbindung noch einmal.',
+      offline: 'Das ist nicht angekommen. Versuch es noch einmal.',
+    },
+  },
   muted: 'Stumm',
   micOn: 'Mikrofon an',
   reconnecting: 'Verbindung wird wiederhergestellt…',
@@ -160,6 +193,13 @@ export default {
   shareScreen: 'Bildschirm teilen',
   captions: 'Untertitel',
   raiseHand: 'Hand heben',
+  glossary: 'Namen und Begriffe',
+  glossaryHint:
+    'Ein Eintrag pro Zeile. Ein Name allein bleibt, wie er ist. „= Übersetzung“ gilt für alle Sprachen, „= en: Übersetzung“ nur für Englisch.',
+  glossaryExample: 'Cloud Run\nAbnahme = en: acceptance test',
+  glossaryCount: (count) => (count ? n(count, 'Eintrag', 'Einträge') : 'Noch keine'),
+  glossaryTooMuch:
+    'Das ist zu viel: höchstens 100 Zeilen, 200 Zeichen pro Zeile und 4.000 insgesamt.',
   react: 'Reagieren',
   more: 'Mehr',
   miniWindow: 'Mini-Fenster',

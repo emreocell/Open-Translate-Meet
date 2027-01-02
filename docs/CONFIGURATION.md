@@ -28,6 +28,8 @@ A setting can come from three places. The first one that has it wins:
 | `OTM_TEXT_MODEL` | per provider | |
 | `OTM_TEXT_URL` | per provider | Any OpenAI-compatible address, such as `http://localhost:11434/v1` for Ollama. |
 | `OTM_TEXT_KEY` | the key above | Only when it differs. |
+| `OTM_GLOSSARY` | | [Names and terms](PROVIDERS.md#names-and-terms) for every meeting, separated by commas: `Webioo, sprint = tr: koşu`. |
+| `OTM_GLOSSARY_FILE` | | A text file with more of them, one per line. Read when `otm` starts. |
 | `OTM_MAX_SESSIONS` | `32` | Interpreters at work at the same time, over all rooms, [shared fairly](PROVIDERS.md#several-meetings-at-once). **This caps what you spend.** |
 
 ## Network
@@ -58,6 +60,7 @@ A setting can come from three places. The first one that has it wins:
 | `OTM_BOOKING_URL` | | Page where people can book a meeting with you. Puts a button on the start page. |
 | `OTM_EMBED_ORIGINS` | | Sites that may embed meetings, separated by commas. |
 | `OTM_MAX_PARTICIPANTS` | `50` | People in one room. Hosts always get in, and people who wait at the door do not count. |
+| `OTM_FILES_MB` | `200` | Memory for files that people send in chats, for all meetings together. `0` turns files off. See [below](#files-in-the-chat). |
 | `OTM_ROOM_TTL_HOURS` | `72` | How long an empty room stays available. One that nobody ever entered goes after an hour, unless it was made with `OTM_CREATE_KEY` or `OTM_API_KEY`. |
 | `OTM_BRAND` | `Open Translate Meet` | Name shown in the app. |
 | `OTM_THEME` | `sky` | Colors for people who have not picked any: `sky`, `dusk`, `forest`, `ember`, `rose` or `graphite`. |
@@ -95,8 +98,16 @@ With `OTM_ADMIN_KEY` set, send it as `Authorization: Bearer ...`:
 
 Meetings go on, and the next words use the new keys. After the first change the keys live in `data/keys.json`, and those in the settings no longer count. Delete that file and restart to go back to them.
 
+## Files in the chat
+
+People can send pictures, PDFs, Office documents, text, and short sound or video files. A file is at most 10 MB and a meeting holds 50 MB. All of them together stay under `OTM_FILES_MB`. When it is full, people are told so, and the files that are there stay until somebody deletes a message or the meeting is over.
+
+The files are in the memory of the server, so choose a limit it can spare. The default fits a server with 1 GB. With 512 MB, take `50`. Hosts can also turn files off for the guests of a meeting. What gets through and what does not is in [SECURITY.md](../SECURITY.md#files-in-the-chat).
+
+Behind a web server of your own, it has to let [requests of 10 MB](DEPLOYMENT.md#behind-your-own-web-server) through.
+
 ## What is stored
 
-`data/rooms.json` holds each room's name, settings and hashed keys, so links survive a restart. Chat, captions and transcripts live in memory and are gone when the room empties or the server stops. So are mail addresses, which are forgotten once their mail has left. Audio and video are never written anywhere.
+`data/rooms.json` holds each room's name, settings, names and terms, and hashed keys, so links survive a restart. Chat, its files, captions and transcripts live in memory. They are gone a minute after the last person left, or when the server stops. So are mail addresses, which are forgotten once their mail has left. Audio and video are never written anywhere.
 
 A recording is made by the browser of the host who starts it and stays on that computer. While it runs, it is kept in the storage that the browser gives this site, so that a crash does not lose it. What was not saved is offered again on the next visit and deleted after seven days.

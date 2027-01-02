@@ -15,6 +15,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 use crate::admin::Keys;
 use crate::audio::VoiceIn;
 use crate::config::{Config, write_private};
+use crate::glossary::Glossary;
 use crate::room::protocol::{Allowed, Person, Refusal, language};
 use crate::room::{
     BlockedDevice, Context, Control, Handle, Heard, Keeper, PeerId, Room, Rules, clean, now_ms,
@@ -45,6 +46,8 @@ struct Record {
     allowed: Allowed,
     #[serde(default)]
     blocked: Vec<BlockedDevice>,
+    #[serde(default)]
+    glossary: Glossary,
     created_at: u64,
     last_used: u64,
     /// Somebody was in it, or whoever made it had a key. Rooms of earlier versions count as well
@@ -262,6 +265,7 @@ impl Hub {
         name: Option<&str>,
         password: Option<&str>,
         lobby: bool,
+        glossary: Glossary,
         lasts: bool,
     ) -> Option<Created> {
         let mut rooms = self.rooms.lock().unwrap();
@@ -277,6 +281,7 @@ impl Hub {
             agent_keys: vec![],
             allowed: Allowed::default(),
             blocked: vec![],
+            glossary,
             locked: false,
             lobby,
             created_at: now_ms(),
@@ -351,6 +356,7 @@ impl Hub {
             lobby: entry.record.lobby,
             allowed: entry.record.allowed,
             blocked: entry.record.blocked.clone(),
+            glossary: entry.record.glossary.clone(),
         };
         let keeper = RoomKeeper {
             hub: Arc::downgrade(self),
@@ -360,6 +366,11 @@ impl Hub {
         entry.handle = Some(handle.clone());
         self.dirty.notify_one();
         Some(handle)
+    }
+
+    /// The room, if it runs.
+    pub fn handle(&self, id: &str) -> Option<Handle> {
+        self.rooms.lock().unwrap().get(id)?.handle.clone()
     }
 
     /// Sends a request that expects an answer. A room that was just closing is started again.
@@ -542,6 +553,7 @@ impl Keeper for RoomKeeper {
         self.with(|hub, e| {
             e.record.allowed = rules.allowed;
             e.record.blocked = rules.blocked.clone();
+            e.record.glossary = rules.glossary.clone();
             e.record.name = rules.name.clone();
             e.record.locked = rules.locked;
             e.record.lobby = rules.lobby;

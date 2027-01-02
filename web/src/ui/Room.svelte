@@ -325,7 +325,8 @@
         if (panel === 'chat' && !page.hidden) break
         chime('chat')
         if (panel === 'chat') break
-        notices.add(`${event.chat.name}: ${event.chat.text.slice(0, 90)}`, {
+        const { text, file } = event.chat
+        notices.add(`${event.chat.name}: ${text.slice(0, 90) || file?.name}`, {
           tag: `chat:${event.chat.id}`,
           action: { label: m.open, run: () => panel !== 'chat' && open('chat') },
         })
@@ -341,6 +342,8 @@
     const last = call.chat.at(-1)?.id ?? 0
     // A server that starts over counts its messages from one again.
     if ((panel === 'chat' && !page.hidden) || last < untrack(() => seen)) seen = last
+    // They would only cover the very messages they are about.
+    if (panel === 'chat') untrack(() => notices.drop('chat:'))
   })
   $effect(() => {
     attention.waiting = unread + call.knocking.length

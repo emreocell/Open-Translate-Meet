@@ -40,9 +40,14 @@ pub enum Entry {
         note: Option<String>,
     },
     Chat {
+        #[serde(skip)]
+        id: u64,
         from: PeerId,
         name: String,
+        /// Can be empty when there is a file
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file: Option<Attachment>,
     },
     Joined {
         id: PeerId,
@@ -52,6 +57,15 @@ pub enum Entry {
         id: PeerId,
         name: String,
     },
+}
+
+/// A file that came with a message. You cannot open it
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: &'static str,
+    /// In bytes
+    pub size: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -115,14 +129,11 @@ impl Log {
     }
 
     /// A deleted message is gone for those who read along later, too.
-    pub fn forget_chat(&self, by: PeerId, said: &str) {
+    pub fn forget_chat(&self, chat: u64) {
         let mut inner = self.inner.lock().unwrap();
-        let found = inner.records.iter().rposition(
-            |r| matches!(&r.entry, Entry::Chat { from, text, .. } if *from == by && text == said),
-        );
-        if let Some(index) = found {
-            inner.records.remove(index);
-        }
+        inner
+            .records
+            .retain(|r| !matches!(r.entry, Entry::Chat { id, .. } if id == chat));
     }
 
     /// An agent reads nothing that happens from now on. The first reason counts.
@@ -224,16 +235,18 @@ mod tests {
         });
         tokio::task::yield_now().await;
         log.push(Entry::Chat {
+            id: 7,
             from: PeerId(1),
             name: "A".into(),
             text: "hi".into(),
+            file: None,
         });
         let found = reader.await.unwrap();
         assert_eq!(found[0].seq, 2);
 
-        log.forget_chat(PeerId(2), "hi");
+        log.forget_chat(8);
         assert_eq!(log.after(me, 1).len(), 1);
-        log.forget_chat(PeerId(1), "hi");
+        log.forget_chat(7);
         assert!(log.after(me, 1).is_empty());
         assert_eq!(log.last(), 2);
         assert!(!found[0].is_for(PeerId(1)) && found[0].is_for(PeerId(2)));
