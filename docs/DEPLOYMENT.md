@@ -112,8 +112,11 @@ location / {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_read_timeout 1h;
     proxy_buffering off;
+    client_max_body_size 11m;
 }
 ```
+
+The last line lets files in the chat through, which can have 10 MB. Without it nginx stops at 1 MB. Caddy and Cloudflare need nothing.
 
 ## On your own network
 

@@ -1,4 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity'
+import { Files } from './files.svelte'
 import { economy, FINE, isBad, judge, layer, read, type Health, type Totals } from './connection'
 import { archive, merge, overlaps } from './history'
 import { manages, messageFor, type Action } from './hosting'
@@ -103,6 +104,7 @@ export class Call {
     speech: false,
     transcripts: false,
     text: false,
+    files: 0,
   })
   knocking = $state<Knock[]>([])
   /** Who may not come back. Only hosts know */
@@ -121,6 +123,7 @@ export class Call {
   readonly hearing = new SvelteMap<PeerId, { volume: number; muted: boolean }>()
   /** AIs that want to see one picture */
   readonly looks: Looks
+  readonly files: Files
   /** The last measurement of the connection */
   health = $state.raw<Health | null>(null)
   /** The connection has been bad for a while */
@@ -131,6 +134,8 @@ export class Call {
   /** Incoming tracks, by person and kind */
   readonly streams = new SvelteMap<string, MediaStream>()
 
+  /** Goes with every request for a file */
+  pass = ''
   onevent: (event: CallEvent) => void = () => {}
   /** Helps to reach a server behind a home router */
   stun: string | null = null
@@ -176,6 +181,7 @@ export class Call {
 
   constructor(media: Media) {
     this.#media = media
+    this.files = new Files(this)
     this.looks = new Looks(
       async (screen) => {
         const track = screen
@@ -252,6 +258,8 @@ export class Call {
     this.saving = false
     this.interpreters.clear()
     this.looks.forget()
+    this.files.stop()
+    this.files.prune()
     this.#want.clear()
     this.#recording = false
   }
@@ -429,6 +437,7 @@ export class Call {
     this.#attempt = 0
     this.speaking = []
     this.looks.forget()
+    this.files.stop()
     this.#media.onchange = () => {}
     this.#media.allows = () => true
     this.asking = null
@@ -468,11 +477,13 @@ export class Call {
         this.looks.drop()
         this.looks.keep(message.people.map((p) => p.id))
         this.#resume = message.resume
+        this.pass = message.pass
         this.#seated = true
         this.room = message.room
         this.people = message.people
         this.lines = merge(this.lines, message.lines, MAX_LINES)
         this.chat = merge(this.chat, message.chat, MAX_CHAT)
+        this.files.prune()
         // The answer may have been lost on the way.
         this.notes.busy = false
         if (!this.isHost) this.agentKey = null
@@ -528,6 +539,7 @@ export class Call {
         break
       case 'chat': {
         const isNew = upsert(this.chat, message, MAX_CHAT)
+        if (isNew) this.files.prune()
         if (isNew && message.from !== this.me) this.onevent({ kind: 'chat', chat: message })
         break
       }
@@ -556,6 +568,7 @@ export class Call {
         break
       case 'chatDeleted':
         this.chat = this.chat.filter((c) => c.id !== message.id)
+        this.files.prune()
         this.onevent({ kind: 'chatDeleted', id: message.id })
         break
       case 'blockedList':

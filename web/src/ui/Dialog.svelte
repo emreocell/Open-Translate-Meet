@@ -6,8 +6,9 @@
   let {
     open = $bindable(false),
     title,
+    wide = false,
     children,
-  }: { open: boolean; title: string; children: Snippet } = $props()
+  }: { open: boolean; title: string; wide?: boolean; children: Snippet } = $props()
 
   const id = $props.id()
   let dialog: HTMLDialogElement
@@ -19,7 +20,7 @@
 </script>
 
 <dialog
-  class="sheet"
+  class={['sheet', { wide }]}
   bind:this={dialog}
   aria-labelledby="{id}-title"
   {...{ closedby: 'any' } as object}

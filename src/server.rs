@@ -41,6 +41,11 @@ pub fn router(hub: Arc<Hub>) -> Router {
         limits: Arc::default(),
     };
     let csp = content_policy(&hub.config.embed_origins);
+    let files = if hub.ctx.files.largest() > 0 {
+        crate::files::router(app.clone())
+    } else {
+        Router::new()
+    };
     Router::new()
         .route("/api/config", get(config))
         .route("/api/rooms", post(create))
@@ -59,7 +64,8 @@ pub fn router(hub: Arc<Hub>) -> Router {
             headers(csp.clone(), request, next)
         }))
         .layer(CompressionLayer::new())
-        .with_state(app)
+        .with_state(app.clone())
+        .merge(files)
 }
 
 fn content_policy(origins: &[String]) -> HeaderValue {

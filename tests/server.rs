@@ -18,6 +18,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+#[path = "server/files.rs"]
+mod files;
+
 const MASTER: &str = "test-master-key";
 
 struct Server {

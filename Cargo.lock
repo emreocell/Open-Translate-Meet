@@ -1932,6 +1932,7 @@ dependencies = [
  "if-addrs",
  "mime_guess",
  "opus",
+ "percent-encoding",
  "rand 0.10.5",
  "rcgen",
  "reqwest",

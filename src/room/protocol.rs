@@ -67,6 +67,7 @@ pub enum Power {
     Camera,
     Screen,
     Chat,
+    Files,
 }
 
 /// What guests may do in this meeting. Hosts may do everything.
@@ -77,6 +78,8 @@ pub struct Allowed {
     pub camera: bool,
     pub screen: bool,
     pub chat: bool,
+    /// Only together with `chat`
+    pub files: bool,
 }
 
 impl Default for Allowed {
@@ -86,6 +89,7 @@ impl Default for Allowed {
             camera: true,
             screen: true,
             chat: true,
+            files: true,
         }
     }
 }
@@ -97,6 +101,7 @@ impl Allowed {
             Power::Camera => self.camera,
             Power::Screen => self.screen,
             Power::Chat => self.chat,
+            Power::Files => self.files,
         }
     }
 }
@@ -186,6 +191,9 @@ pub enum ClientMessage {
     },
     Chat {
         text: String,
+        /// The id that the upload returned
+        #[serde(default)]
+        file: Option<String>,
     },
     React {
         emoji: String,
@@ -326,6 +334,22 @@ pub struct Chat {
     pub text: String,
     pub lang: String,
     pub translations: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<SentFile>,
+}
+
+/// What people see of a file before they open it
+#[derive(Clone, Debug, Serialize)]
+pub struct SentFile {
+    pub id: String,
+    pub name: String,
+    pub mime: &'static str,
+    pub size: usize,
+    /// Of a picture
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -352,6 +376,8 @@ pub struct Features {
     pub speech: bool,
     pub transcripts: bool,
     pub text: bool,
+    /// The largest file somebody can send, in bytes. 0 when this server takes none
+    pub files: usize,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -386,6 +412,8 @@ pub enum ServerMessage {
     Welcome {
         id: PeerId,
         resume: String,
+        /// Opens the files of this meeting, and nothing else
+        pass: String,
         room: RoomInfo,
         people: Vec<Person>,
         lines: Vec<Line>,

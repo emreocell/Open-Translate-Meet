@@ -4,6 +4,7 @@ mod admin;
 mod audio;
 mod bot;
 mod config;
+mod files;
 mod hub;
 mod limits;
 mod mcp;
@@ -92,7 +93,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
     if let Some(tailnet) = tailnet {
         tokio::spawn(tailnet.share(config.local_url(), address.clone()));
     }
-    let ctx = room::Context::new(net, ai, config.max_participants);
+    let ctx = room::Context::new(net, ai, &config);
     let hub =
         hub::Hub::new(ctx, config.clone(), address).context("could not open the data folder")?;
     let handle = axum_server::Handle::new();

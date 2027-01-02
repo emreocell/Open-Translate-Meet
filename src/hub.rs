@@ -354,6 +354,11 @@ impl Hub {
         Some(handle)
     }
 
+    /// The room, if it runs.
+    pub fn handle(&self, id: &str) -> Option<Handle> {
+        self.rooms.lock().unwrap().get(id)?.handle.clone()
+    }
+
     /// Sends a request that expects an answer. A room that was just closing is started again.
     pub async fn ask<T>(
         self: &Arc<Self>,

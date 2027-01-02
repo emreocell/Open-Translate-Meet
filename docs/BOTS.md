@@ -78,7 +78,7 @@ Put the key into the header, or into a `token` field when your client cannot set
 | binary, only with `"listen": true` | 4 bytes with the speaker's id, little-endian, then 16-bit mono samples at `output_rate`. |
 | `{"type":"said","id":3,"name":"Ada","lang":"en","text":"..."}` | What somebody said, up to a pause. With `"continues":true` it goes on with their last one. |
 | `{"type":"speech","say_id":1,"result":"finished"}` | What became of your first `say`, see above. |
-| `{"type":"chat","from":3,"name":"Ada","text":"..."}` | A chat message. |
+| `{"type":"chat","from":3,"name":"Ada","text":"..."}` | A chat message. When a file came with it, `"file":{"name":"plan.pdf","mime":"application/pdf","size":48213}` says so, and `text` can be empty. Bots cannot open files. |
 | `{"type":"joined",...}` and `{"type":"left",...}` | People come and go. |
 | `{"type":"look","who":3,"name":"Ada","screen":false,"at":1766671402500,"image":"..."}` | The picture you asked for, a JPEG in base64. With `error` instead of the rest when there is none. |
 | `{"type":"error","error":"..."}` | With `removed` or `blocked` a host sent the bot away, and the connection closes. |
