@@ -133,6 +133,7 @@ async fn status(State(app): State<App>) -> Json<Value> {
         // How many people are in each meeting. Which meetings these are is nobody's business.
         "meetings": people,
         "maxSessions": hub.config.max_sessions,
+        "files": { "bytes": hub.ctx.files.used(), "most": hub.ctx.files.most() },
         "speech": ai.speech.summary,
         "paidOnlyIn": hub.config.paid_only_in,
         "keys": keys,

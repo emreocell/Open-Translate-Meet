@@ -1,5 +1,6 @@
 //! A meeting. One task owns everything in it, so nothing here needs a lock.
 
+mod files;
 pub mod log;
 pub mod look;
 mod moderation;
@@ -19,13 +20,15 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::audio::{FRAME_TICKS, Gate, SpeechDecoder, SpeechGate, VoiceIn, spawn_voice};
 use crate::config::Config;
+use crate::files::{self as sent, File, Space};
 use crate::limits::{Budget, Budgets, Rate, visitor};
 use crate::net::{MediaNet, Packet};
 use crate::say::Stop;
 use crate::text::TextEngine;
 use crate::translate::{self, Engine, Input, Meeting, State, Target};
 use crate::voice::Voices;
-use log::{Entry, Log};
+use files::{Kept, Pass, Ticket};
+use log::{Attachment, Entry, Log};
 pub use moderation::BlockedDevice;
 use peer::{Frame, LAYERS, Peer};
 pub use protocol::PeerId;
@@ -101,6 +104,9 @@ pub struct Context {
     pub max_participants: usize,
     /// What each visitor may still have translated, over all meetings
     texts: Budgets,
+    pub files: Arc<Space>,
+    /// How much of them each visitor may still fetch, in MB
+    pub served: Budgets,
 }
 
 /// Where somebody comes from
@@ -131,12 +137,14 @@ impl Ai {
 }
 
 impl Context {
-    pub fn new(net: Arc<MediaNet>, ai: Ai, max_participants: usize) -> Self {
+    pub fn new(net: Arc<MediaNet>, ai: Ai, config: &Config) -> Self {
         Self {
             net,
             ai: RwLock::new(Arc::new(ai)),
-            max_participants,
+            max_participants: config.max_participants,
             texts: Budgets::new(TEXTS_PER_VISITOR),
+            files: Space::new(config.files_mb.saturating_mul(sent::MB)),
+            served: Budgets::new(sent::SERVED),
         }
     }
 
@@ -268,6 +276,23 @@ pub enum Control {
     People {
         reply: oneshot::Sender<Vec<Person>>,
     },
+    /// Somebody with this pass wants to send a file of this size
+    Upload {
+        pass: String,
+        ip: IpAddr,
+        size: usize,
+        reply: oneshot::Sender<Result<Ticket, sent::Refusal>>,
+    },
+    Uploaded {
+        by: PeerId,
+        file: File,
+        reply: oneshot::Sender<Result<SentFile, sent::Refusal>>,
+    },
+    File {
+        pass: String,
+        id: String,
+        reply: oneshot::Sender<Result<files::Opened, sent::Refusal>>,
+    },
 }
 
 /// A cheap reference to a running room.
@@ -284,6 +309,7 @@ struct Seat {
     /// Changes with every connection, so messages from an old one can be told apart
     number: u32,
     resume: String,
+    pass: Pass,
     /// Without a connection, and when the seat is given up
     away: Option<Instant>,
     waiting: bool,
@@ -476,6 +502,7 @@ pub struct Room {
     next_id: u64,
     lines: VecDeque<Line>,
     chat: VecDeque<Chat>,
+    files: Vec<Kept>,
     log: Arc<Log>,
     speaking: Vec<PeerId>,
     empty_since: Option<Instant>,
@@ -517,6 +544,7 @@ impl Room {
             next_id: 1,
             lines: VecDeque::new(),
             chat: VecDeque::new(),
+            files: vec![],
             log,
             speaking: Vec::new(),
             empty_since: Some(Instant::now()),
@@ -691,8 +719,8 @@ impl Room {
                 let (ticks, talkspurt) = member.voice_clock.next(now);
                 self.audio(id, Track::Mic, &frame, ticks, now, true, talkspurt);
             }
-            Control::AgentChat { id, text } => drop(self.say(id, text)),
-            Control::AgentWrites { id, text, reply } => drop(reply.send(self.say(id, text))),
+            Control::AgentChat { id, text } => drop(self.say(id, text, None)),
+            Control::AgentWrites { id, text, reply } => drop(reply.send(self.say(id, text, None))),
             Control::AgentHand { id, up } => {
                 if let Some(member) = self.member(id)
                     && member.gestured.take(1.0)
@@ -750,6 +778,14 @@ impl Room {
                     .collect();
                 let _ = reply.send(people);
             }
+            Control::Upload {
+                pass,
+                ip,
+                size,
+                reply,
+            } => drop(reply.send(self.upload(&pass, ip, size))),
+            Control::Uploaded { by, file, reply } => drop(reply.send(self.uploaded(by, file))),
+            Control::File { pass, id, reply } => drop(reply.send(self.file(&pass, &id))),
         }
     }
 
@@ -828,6 +864,7 @@ impl Room {
                 peer: None,
                 number,
                 resume: crate::secret(24),
+                pass: Pass::new(),
                 away: None,
                 waiting,
                 want: HashMap::new(),
@@ -1004,15 +1041,16 @@ impl Room {
         } else {
             (vec![], vec![])
         };
-        let resume = self
+        let keys = self
             .member(id)
             .and_then(Member::seat)
-            .map(|s| s.resume.clone());
-        if let Some(resume) = resume {
+            .map(|s| (s.resume.clone(), s.pass.secret.clone()));
+        if let Some((resume, pass)) = keys {
             let ai = self.ctx.ai();
             let message = ServerMessage::Welcome {
                 id,
                 resume,
+                pass,
                 room: self.info(),
                 people: self
                     .members
@@ -1026,6 +1064,7 @@ impl Room {
                     speech: ai.speech.enabled(),
                     transcripts: ai.speech.transcribes(),
                     text: ai.text.enabled(),
+                    files: self.ctx.files.largest(),
                 },
                 knocking,
                 blocked,
@@ -1076,6 +1115,7 @@ impl Room {
         self.close_line(id);
         self.hand_over(id);
         let member = self.members.remove(index);
+        self.clear_unsent(Instant::now());
         if member.role == Role::Agent {
             self.log.dismiss(id, Refusal::Removed);
         }
@@ -1337,9 +1377,13 @@ impl Room {
                     self.sync(id);
                 }
             }
-            ClientMessage::Chat { text } => {
-                if member.may(Power::Chat, &allowed) {
-                    self.say(id, text);
+            ClientMessage::Chat { text, file } => {
+                let may = match file {
+                    Some(_) => member.may_send(&allowed),
+                    None => member.may(Power::Chat, &allowed),
+                };
+                if may {
+                    self.say(id, text, file);
                 }
             }
             ClientMessage::React { emoji } if member.reacted.take(1.0) => {
@@ -1405,10 +1449,13 @@ impl Room {
     }
 
     /// Returns whether people can read it.
-    fn say(&mut self, id: PeerId, text: String) -> bool {
+    fn say(&mut self, id: PeerId, text: String, file: Option<String>) -> bool {
         let text: String = text.trim().chars().take(MAX_CHAT_CHARS).collect();
         let chat_id = self.id();
-        let Some(member) = self.member(id).filter(|_| !text.is_empty()) else {
+        let Some(member) = self
+            .member(id)
+            .filter(|_| !text.is_empty() || file.is_some())
+        else {
             return false;
         };
         if member.wrote.0.elapsed() > CHAT_WINDOW {
@@ -1418,23 +1465,37 @@ impl Room {
         if member.wrote.1 > CHAT_PER_WINDOW {
             return false;
         }
-        let ip = member.from.ip;
+        let (ip, name, lang) = (member.from.ip, member.name.clone(), member.spoken);
+        let file = match file {
+            Some(file) => match self.attach(id, &file) {
+                Some(file) => Some(file),
+                None => return false,
+            },
+            None => None,
+        };
         let chat = Chat {
             id: chat_id,
             from: id,
-            name: member.name.clone(),
+            name,
             at: now_ms(),
             text,
-            lang: member.spoken.into(),
+            lang: lang.into(),
             translations: BTreeMap::new(),
+            file,
         };
         self.broadcast(&ServerMessage::Chat(chat.clone()));
         self.log.push(Entry::Chat {
+            id: chat_id,
             from: id,
             name: chat.name.clone(),
             text: chat.text.clone(),
+            file: chat.file.as_ref().map(|f| Attachment {
+                name: f.name.clone(),
+                mime: f.mime,
+                size: f.size,
+            }),
         });
-        if self.ctx.ai().text.enabled() {
+        if self.ctx.ai().text.enabled() && !chat.text.is_empty() {
             let mut langs: Vec<&'static str> = self
                 .members
                 .iter()
@@ -1469,8 +1530,10 @@ impl Room {
             }
         }
         self.chat.push_back(chat);
-        if self.chat.len() > MAX_CHAT {
-            self.chat.pop_front();
+        if self.chat.len() > MAX_CHAT
+            && let Some(gone) = self.chat.pop_front()
+        {
+            self.forget_file(&gone);
         }
         true
     }
@@ -1483,7 +1546,7 @@ impl Room {
     fn notes(&mut self, id: PeerId) {
         let lines = self.lines.iter().rev();
         let lines = lines.map(|l| format!("{}: {}\n", l.name, l.text.trim()));
-        let chats = self.chat.iter().rev();
+        let chats = self.chat.iter().rev().filter(|c| !c.text.is_empty());
         let chats = chats.map(|c| format!("{} (chat): {}\n", c.name, c.text));
         let text = newest(lines, NOTES_SPEECH) + &newest(chats, NOTES_CHAT);
         let cost = 10.0 + (text.chars().count() / (5 * TEXT_CHARS)) as f64;
@@ -1968,6 +2031,7 @@ impl Room {
             .map(|m| m.id)
             .collect();
         gone.into_iter().for_each(|id| self.remove(id));
+        self.clear_unsent(now);
         if self.empty_since.is_some_and(|t| now - t > EMPTY) {
             self.closing = true;
         }
