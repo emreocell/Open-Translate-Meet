@@ -83,6 +83,31 @@ for (const [width, height] of [
   })
 }
 
+test('More opens on its first visible item and skips hidden reactions', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Start a meeting' }).click()
+  await page.getByLabel('Your name').fill('Ada')
+  await page.getByRole('button', { name: 'Join now' }).click()
+  const more = page.getByRole('button', { name: 'More', exact: true })
+  const menu = page.getByRole('menu', { name: 'More' })
+  const first = menu.getByRole('menuitem', { name: 'Invite' })
+  const last = menu.getByRole('menuitem', { name: 'Keyboard shortcuts' })
+
+  await more.focus()
+  await page.keyboard.press('Enter')
+  await expect(first).toBeFocused()
+  await page.keyboard.press('ArrowUp')
+  await expect(last).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(first).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(last).toBeFocused()
+  await page.keyboard.press('Home')
+  await expect(first).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(more).toBeFocused()
+})
+
 test('lists work with the keyboard and find languages by either name', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Start a meeting' }).click()
