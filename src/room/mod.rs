@@ -37,6 +37,8 @@ const MAX_CHAT: usize = 500;
 const MAX_CHAT_CHARS: usize = 4000;
 /// A dropped connection keeps its seat this long.
 const AWAY: Duration = Duration::from_secs(20);
+/// A page that closed is back sooner than that, if it only reloads.
+const RELOAD: Duration = Duration::from_secs(10);
 /// An empty room forgets its chat and transcript after this.
 const EMPTY: Duration = Duration::from_secs(60);
 /// Chat is translated on the owner's account, so nobody gets to flood it.
@@ -282,6 +284,7 @@ struct Seat {
     /// Changes with every connection, so messages from an old one can be told apart
     number: u32,
     resume: String,
+    /// Without a connection, and when the seat is given up
     away: Option<Instant>,
     waiting: bool,
     want: HashMap<PeerId, Quality>,
@@ -663,15 +666,8 @@ impl Room {
                 let Some(current) = self.member(id).and_then(Member::seat) else {
                     return;
                 };
-                if current.number != seat {
-                    return;
-                }
-                if current.waiting {
-                    self.remove(id);
-                } else {
-                    current.away = Some(Instant::now());
-                    current.peer = None;
-                    self.changed(id);
+                if current.number == seat {
+                    self.disconnected(id, AWAY);
                 }
             }
             Control::JoinAgent {
@@ -1238,6 +1234,18 @@ impl Room {
         }
     }
 
+    /// Keeps the seat for so long, in case the same browser comes back.
+    fn disconnected(&mut self, id: PeerId, hold: Duration) {
+        let Some(seat) = self.member(id).and_then(Member::seat) else {
+            return;
+        };
+        if seat.waiting {
+            return self.remove(id);
+        }
+        vacate(seat, hold);
+        self.changed(id);
+    }
+
     // ---- Messages from the app ---------------------------------------------------------------
 
     fn client(&mut self, id: PeerId, message: ClientMessage) {
@@ -1251,6 +1259,7 @@ impl Room {
         match message {
             ClientMessage::Ping => self.send(id, &ServerMessage::Pong),
             ClientMessage::Leave => self.remove(id),
+            ClientMessage::Away => self.disconnected(id, RELOAD),
             _ if !seated => {}
             ClientMessage::Join(_) => {}
             ClientMessage::Answer { sdp } => {
@@ -1955,9 +1964,7 @@ impl Room {
         let gone: Vec<_> = self
             .members
             .iter()
-            .filter(
-                |m| matches!(&m.link, Link::Browser(s) if s.away.is_some_and(|t| now - t > AWAY)),
-            )
+            .filter(|m| matches!(&m.link, Link::Browser(s) if s.away.is_some_and(|t| now > t)))
             .map(|m| m.id)
             .collect();
         gone.into_iter().for_each(|id| self.remove(id));
@@ -2111,11 +2118,16 @@ fn encode(message: &ServerMessage) -> Utf8Bytes {
 /// A browser that cannot keep up is disconnected. It comes back and gets the current state.
 fn push(seat: &mut Seat, text: Utf8Bytes) {
     if seat.away.is_none() && seat.out.try_send(text).is_err() {
-        let (closed, _) = mpsc::channel(1);
-        seat.out = closed;
-        seat.away = Some(Instant::now());
-        seat.peer = None;
+        vacate(seat, AWAY);
     }
+}
+
+/// Lets go of the connection, and nothing that still comes from it counts. Real ones begin at 1.
+fn vacate(seat: &mut Seat, hold: Duration) {
+    (seat.out, _) = mpsc::channel(1);
+    seat.number = 0;
+    seat.away = Some(Instant::now() + hold);
+    seat.peer = None;
 }
 
 pub fn now_ms() -> u64 {

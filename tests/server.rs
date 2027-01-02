@@ -2661,6 +2661,43 @@ async fn whoever_comes_later_learns_who_is_interpreted() {
 }
 
 #[tokio::test]
+async fn a_page_that_closes_holds_its_seat_for_a_short_while() {
+    let server = Server::start(&[]).await;
+    let room = server.create(json!({})).await;
+    let host = json!({ "name": "Ada", "lang": "en", "hostKey": room.host_key });
+    let (mut ada, _) = seated(&server, &room.id, host).await;
+    let mut bora = server.join(&room.id, guest("Bora", "en")).await;
+    let welcome = bora.wait_for("welcome").await;
+    let id = &welcome["id"];
+    let away = |on: bool| {
+        let id = id.clone();
+        move |m: &Value| m["type"] == "person" && m["id"] == id && m["away"] == on
+    };
+    bora.send(json!({ "type": "away" })).await;
+    ada.wait(away(true)).await;
+    // The old page has nothing to say any more.
+    let _ = bora.0.send(Message::text(r#"{"type":"leave"}"#)).await;
+    bora.closes().await;
+
+    let mut hello = guest("Bora", "en");
+    hello["resume"] = welcome["resume"].clone();
+    let mut again = server.join(&room.id, hello).await;
+    assert_eq!(again.wait_for("welcome").await["id"], *id);
+    ada.wait(away(false)).await;
+
+    again.send(json!({ "type": "away" })).await;
+    drop(again);
+    ada.wait(away(true)).await;
+    let begun = std::time::Instant::now();
+    sleep(Duration::from_secs(8)).await;
+    for message in ada.until_pong().await {
+        assert_ne!(message["type"], "left", "too soon for a slow page");
+    }
+    ada.wait(|m| m["type"] == "left" && m["id"] == *id).await;
+    assert!(begun.elapsed() < Duration::from_secs(13));
+}
+
+#[tokio::test]
 async fn rooms_for_later_are_made_with_a_key() {
     let create = async |server: &Server, options: Value, key: Option<&str>| {
         let mut request = http().post(server.url("/api/rooms")).json(&options);

@@ -215,6 +215,8 @@ pub enum ClientMessage {
     },
     Ping,
     Leave,
+    /// The page closes or reloads, so this connection is over
+    Away,
     // Hosts and co-hosts only
     Admit {
         id: PeerId,
