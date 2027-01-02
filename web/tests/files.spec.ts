@@ -205,6 +205,24 @@ test('pictures and documents reach the others, and go with their message', async
   })
 })
 
+test('notices about messages go once the chat is open', async ({ page, browser }) => {
+  const { url } = await meeting(page)
+  await join(page, url, 'Ada')
+  const bora = await visitor(browser)
+  await join(bora, url, 'Bora')
+  await chat(page)
+  for (const text of ['Hello', 'Are you there?']) {
+    await page.getByLabel('Write a message').fill(text)
+    await page.keyboard.press('Enter')
+  }
+  const notices = bora.locator('.notice', { hasText: 'Ada: ' })
+  await expect(notices).toHaveCount(2)
+  await chat(bora)
+  // They pass by themselves as well, but only after five seconds.
+  await expect(notices).toHaveCount(0, { timeout: 1500 })
+  await expect(log(bora).getByText('Are you there?')).toBeVisible()
+})
+
 test('files can be pasted and dropped, and what may not pass says why', async ({ page }) => {
   const { url } = await meeting(page)
   await join(page, url, 'Ada')
