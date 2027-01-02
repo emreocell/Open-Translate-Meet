@@ -113,11 +113,18 @@ Docker Compose, systemd ve ters vekil sunucu için: [Deployment](docs/DEPLOYMENT
 | | |
 | --- | --- |
 | **Toplantıda** | Ekran paylaşımı, sohbet, el kaldırma ve animasyonlu tepkiler. Izgara ya da konuşmacı görünümü, tam ekran, tek dokunuşla büyüyen görüntüler. |
+| **Görüntün** | Arka planını bulanıklaştır ya da arkana bir manzara veya kendi resmini koy. Bu iş senin cihazında yapılır, sunucu odanı hiç görmez. |
+| **Dosyalar** | Sohbette resim ve belge. İçerikleri denetlenir, diske hiç yazılmaz. |
+| **Senin sözcüklerin** | İsim ve terim listesi. Böylece tercüman ürün adlarını doğru söyler. |
 | **Sen çalışırken** | Mini pencere konuşanı ya da paylaşılan ekranı gösterir. Bas-konuş ve diğer kısayollar için `?` tuşuna bas. |
 | **Telefonda** | Ön ve arka kamera, ekrandaki toplantıya sokan QR kod, zayıf bağlantı için veri tasarrufu. |
 | **Ses** | Gürültü süzme, mikrofonun kapalıyken konuşursan uyarı, her kişi için ayrı ses düzeyi. |
-| **Gizlilik** | Bekleme odası, parola ve kilit. Sunucu sohbeti ve dökümü diske hiç yazmaz. |
-| **Sonrası için** | Toplantı sahibi kaydı kendi bilgisayarına alır, kayıt sürerken bunu herkes görür. |
+| **Gizlilik** | Bekleme odası, parola ve kilit. Sunucu sohbeti, dosyaları ve dökümü diske hiç yazmaz. |
+| **Sonrası için** | Toplantı sahibi kaydı kendi bilgisayarına alır, kayıt sürerken bunu herkes görür. Dökümü, notları ve sohbeti herkes indirebilir ya da kendine mail attırabilir. |
+
+<img src="docs/images/backgrounds.webp" alt="Dört kişilik bir toplantı: Maya'nın arkasında şehir ışıkları, Kenji'nin arkasında kuzey ışıkları var, Lucía bir stüdyoda, Deniz'in mutfağı bulanık. Sohbette bir resim ve bir PDF duruyor" width="100%">
+
+**Odanı değil, kendini göster.** Arkandakini bulanıklaştır ya da sabit bir görsel, hareketli bir manzara veya kendi resmini seç. Resim ve belgeleri sohbete sürükleyip bırak.
 
 <img src="docs/images/host.webp" alt="Toplantı sahibi Lucía'yı herkeste öne almış ve sessize alma, kamera kapatma ve çıkarma menüsünü açmış" width="100%">
 
@@ -175,7 +182,7 @@ Model adları birer ayardır, yeni model çıkınca yeni sürüm beklemezsin. Bi
 ## Bilmende fayda var
 
 - Ses ve görüntü yolda şifrelidir ama uçtan uca değil. Çeviri için sunucunun konuşmayı duyması gerekir. Bkz. [Security](SECURITY.md).
-- Sunucu hiçbir şey kaydetmez. Sohbet ve döküm bellekte durur, toplantıyla birlikte silinir. Toplantı sahibi kendi tarayıcısında kayıt alabilir; kayıt sürerken bunu herkes görür.
+- Sunucu hiçbir şey kaydetmez. Sohbet, dosyalar ve döküm bellekte durur, toplantıyla birlikte silinir. Toplantı sahibi kendi tarayıcısında kayıt alabilir; kayıt sürerken bunu herkes görür. Sunucuda bir mail hesabı ayarlıysa herkes yazılanları kendine gönderebilir.
 - Bir sunucu birçok toplantı taşır ama bir toplantı tek sunucuda kalır. Odalar varsayılan olarak 50 kişiliktir.
 - Engelleme tarayıcıya göre çalışır, gizli pencere bunu aşar. Önemli toplantılarda bekleme odasını aç.
 - Chrome, Edge, Firefox ve Safari'nin güncel sürümleri için yapıldı. Her değişiklik Chromium ve Firefox'ta gerçek görüşmelerle test edilir.
