@@ -138,8 +138,9 @@ impl Socket {
     }
 
     async fn next(&mut self) -> Message {
-        let next = timeout(Duration::from_secs(10), self.0.next()).await;
-        next.expect("no message in 10 seconds")
+        // Longer than the server waits for somebody whose page loads again
+        let next = timeout(Duration::from_secs(20), self.0.next()).await;
+        next.expect("no message in 20 seconds")
             .expect("closed")
             .unwrap()
     }
