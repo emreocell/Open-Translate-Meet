@@ -70,7 +70,8 @@
     if (!menu || event.key !== 'ArrowDown') return
     event.preventDefault()
     if (event.repeat) return
-    if (open) enter()
+    // `open` follows a moment later, and a key can be faster.
+    if (panel.matches(':popover-open')) enter()
     else event.currentTarget.click()
   }
 </script>

@@ -104,6 +104,17 @@ test('arrow keys move through a menu and skip what is hidden', async ({ page }) 
   await expect(item('Invite')).toBeFocused()
   await page.keyboard.press('Escape')
 
+  // Also at once after it closed, before the page has heard of that.
+  await button(page, 'More').click()
+  await expect(item('Invite')).toBeVisible()
+  await button(page, 'More').evaluate((more: HTMLButtonElement) => {
+    const menu = more.popoverTargetElement as HTMLElement
+    menu.hidePopover()
+    more.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  })
+  await expect(item('Invite')).toBeFocused()
+  await page.keyboard.press('Escape')
+
   // On a phone the reactions are part of it, and come first.
   await button(page, 'People').click()
   await page.setViewportSize({ width: 390, height: 844 })
