@@ -120,7 +120,7 @@ Allow your site on the server first, with `OTM_EMBED_ORIGINS`. See [Embedding](d
 | **On a phone** | Front and back camera, a QR code that brings it into the meeting on your screen, and a data saver for weak connections. |
 | **Sound** | Noise suppression, a hint when you talk while muted, and a volume for each person. |
 | **Privacy** | Waiting room, passwords and a lock. The server never writes chat, files or transcripts to its disk. |
-| **To keep** | Hosts record the meeting to their own computer, and everybody sees that while it runs. |
+| **To keep** | Hosts record the meeting to their own computer, and everybody sees that while it runs. Everybody can save the transcript, notes and chat, or get them by mail. |
 
 <img src="docs/images/backgrounds.webp" alt="Four people in a meeting: Maya in front of city lights, Kenji in front of northern lights, Lucía in a studio and Deniz with a blurred kitchen. The chat holds a picture and a PDF" width="100%">
 
@@ -182,7 +182,7 @@ Model names are settings, so a new model needs no new version. Name several and 
 ## Good to know
 
 - Media is encrypted on the way, but not end to end. The server has to hear speech to have it interpreted. See [Security](SECURITY.md).
-- The server records nothing. Chat, files and transcripts live in memory and disappear with the meeting. A host can record in their own browser, and everybody sees that while it runs.
+- The server records nothing. Chat, files and transcripts live in memory and disappear with the meeting. A host can record in their own browser, and everybody sees that while it runs. With a mail account, people can have the words sent to themselves.
 - One server holds many meetings, but a meeting lives on one server. Rooms take up to 50 people by default.
 - Blocking somebody works per browser, and a private window gets around it. Turn on the waiting room when it matters.
 - Made for current versions of Chrome, Edge, Firefox and Safari. Every change is tested with real calls in Chromium and Firefox.
