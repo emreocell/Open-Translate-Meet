@@ -1,6 +1,11 @@
+import type { Background } from './background/choices'
+import type { Effect } from './background/effect'
+import type { Setup } from './background/painter'
+import type { Trouble } from './background/perform'
 import type { Power } from './protocol'
 import { settings } from './settings.svelte'
 import { Murmur } from './talk'
+import type { Theme } from './themes'
 import { touch } from './touch'
 
 export type MediaProblem = 'denied' | 'missing' | 'busy' | 'insecure'
@@ -50,12 +55,17 @@ function listen(track: MediaStreamTrack, report: (loudness: number) => void): ()
 /** This device's camera, microphone and screen. */
 export class Media {
   mic = $state.raw<MediaStreamTrack | null>(null)
+  /** What others see: the camera, or what its background made of it */
   camera = $state.raw<MediaStreamTrack | null>(null)
   screen = $state.raw<MediaStream | null>(null)
   micOn = $state(settings.micOn)
   cameraOn = $state(settings.cameraOn)
   micProblem = $state<MediaProblem | null>(null)
   cameraProblem = $state<MediaProblem | null>(null)
+  /** The background is on its way. Until then nobody sees anything */
+  preparing = $state(false)
+  /** The background stopped, and the camera with it: a room is never shown by accident */
+  backgroundProblem = $state<Trouble | null>(null)
   devices = $state.raw<MediaDeviceInfo[]>([])
   /** 0 to 1, while a meter is watching */
   level = $state(0)
@@ -74,9 +84,15 @@ export class Media {
   onchange: () => void = () => {}
   /** Whether the meeting lets this be turned on right now. Says why when it does not */
   allows: (what: Exclude<Power, 'chat'>) => boolean = () => true
+  /** What the camera itself sees. With a background this leaves the class only to get one */
+  #lens = $state.raw<MediaStreamTrack | null>(null)
+  /** Always made from `#lens` */
+  #effect: Effect | null = null
+  #theme: Theme = 'sky'
+  #calm = matchMedia('(prefers-reduced-motion: reduce)')
   #closed = false
   /** When a lost device was last replaced, so a broken one is not opened in a loop */
-  #reopened = { mic: 0, camera: 0 }
+  #reopened = { mic: 0, camera: 0, effect: 0 }
   /** Tracks that are being replaced. Phones end them by themselves, which is no reason to worry */
   #leaving = new WeakSet<MediaStreamTrack>()
   /** Devices open and close one after the other, however fast someone taps */
@@ -97,6 +113,7 @@ export class Media {
     }
     navigator.mediaDevices.addEventListener('devicechange', this.#refresh)
     document.addEventListener('visibilitychange', this.#wake)
+    this.#calm.onchange = () => void this.#next('camera', () => this.#dress())
     this.#turns.mic = this.#turns.camera = this.#openBoth()
     await this.#turns.camera
     await this.list()
@@ -130,12 +147,30 @@ export class Media {
     this.#closed = true
     navigator.mediaDevices?.removeEventListener('devicechange', this.#refresh)
     document.removeEventListener('visibilitychange', this.#wake)
+    this.#calm.onchange = null
     clearTimeout(this.#waking)
-    this.mic?.stop()
-    this.camera?.stop()
+    this.#drop('mic')
+    this.#drop('camera')
     this.stopScreen()
-    this.mic = this.camera = null
+    this.backgroundProblem = null
     this.facing = 'user'
+  }
+
+  #source(kind: Kind) {
+    return kind === 'mic' ? this.mic : this.#lens
+  }
+
+  /** Turns a device off, and everything that was made from it. */
+  #drop(kind: Kind) {
+    this.#source(kind)?.stop()
+    if (kind === 'mic') {
+      this.mic = null
+      return
+    }
+    this.#undress()
+    this.camera?.stop()
+    this.#lens = this.camera = null
+    this.preparing = false
   }
 
   async list() {
@@ -171,41 +206,156 @@ export class Media {
         track.stop()
         continue
       }
-      this[kind]?.stop()
-      this[kind] = track
-      // Not addEventListener: Firefox 162 never calls such a listener on a track.
-      track.onended = () => {
-        if (this[kind] !== track || this.#leaving.has(track)) return
-        this[kind] = null
-        if (document.hidden) {
-          // A phone was locked or got a call. Nothing opens now, but #wake does it later.
-          this.onchange()
-          return
-        }
-        // A headset was swapped or a driver restarted: another device may do. If none does,
-        // #open turns the switch off and says why.
-        const again = Date.now() - this.#reopened[kind] > 5000
-        this.#reopened[kind] = Date.now()
-        if (again && this.#wants(kind)) {
-          void this.#next(kind, () => this.#open(kind))
-          return
-        }
-        this[kind === 'mic' ? 'micOn' : 'cameraOn'] = false
-        this[kind === 'mic' ? 'micProblem' : 'cameraProblem'] = 'missing'
-        this.onchange()
-      }
+      this.#source(kind)?.stop()
+      this.#watch(track)
       if (kind === 'mic') {
+        this.mic = track
         track.enabled = this.micOn
         this.micProblem = null
-      } else {
-        track.contentHint = 'motion'
-        this.cameraProblem = null
-        this.facing = facingOf(track) ?? facing
+        continue
       }
+      this.#undress()
+      this.camera?.stop()
+      this.#lens = track
+      track.contentHint = 'motion'
+      this.cameraProblem = null
+      this.facing = facingOf(track) ?? facing
+      if (settings.background === 'none') {
+        this.camera = track
+        continue
+      }
+      // The last picture of the camera before stays until the background is there.
+      this.preparing = true
+      void this.#next('camera', () => this.#dress())
     }
     this.onchange()
     // Names only show once a device was allowed.
     if (this.devices.some((d) => !d.label)) void this.list()
+  }
+
+  #watch(track: MediaStreamTrack) {
+    const kind = track.kind === 'audio' ? 'mic' : 'camera'
+    // Not addEventListener: Firefox 162 never calls such a listener on a track.
+    track.onended = () => {
+      if (this.#source(kind) !== track || this.#leaving.has(track)) return
+      this.#drop(kind)
+      if (document.hidden) {
+        // A phone was locked or got a call. Nothing opens now, but #wake does it later.
+        this.onchange()
+        return
+      }
+      // A headset was swapped or a driver restarted: another device may do. If none does,
+      // #open turns the switch off and says why.
+      const again = Date.now() - this.#reopened[kind] > 5000
+      this.#reopened[kind] = Date.now()
+      if (again && this.#wants(kind)) {
+        void this.#next(kind, () => this.#open(kind))
+        return
+      }
+      this[kind === 'mic' ? 'micOn' : 'cameraOn'] = false
+      this[kind === 'mic' ? 'micProblem' : 'cameraProblem'] = 'missing'
+      this.onchange()
+    }
+  }
+
+  // ---- Background --------------------------------------------------------------------------
+
+  /** Shows something else than the room from now on, or the room again. */
+  async setBackground(choice: Background) {
+    settings.background = choice
+    this.backgroundProblem = null
+    const seen = this.camera
+    if (choice !== 'none' && seen && seen === this.#lens) {
+      // Others have this very track. Ending it is the only way to be sure that not one more
+      // picture of the room gets out, so the camera goes on in a copy.
+      this.#lens = seen.clone()
+      this.#watch(this.#lens)
+      seen.stop()
+      this.camera = null
+      this.preparing = true
+      this.onchange()
+    }
+    await this.#next('camera', () => this.#dress())
+  }
+
+  /** Turns the camera on after all, without a background. */
+  async showRoom() {
+    await this.setBackground('none')
+    await this.setCamera(true)
+  }
+
+  /** The colors for the backgrounds that use them */
+  setTheme(theme: Theme) {
+    this.#theme = theme
+    if (this.#effect) void this.#next('camera', () => this.#dress())
+  }
+
+  async #setup(): Promise<Setup> {
+    const { background: choice } = settings
+    const look = { theme: this.#theme, still: this.#calm.matches }
+    if (choice !== 'picture') return { choice, ...look }
+    const { loadPicture } = await import('./background/picture')
+    const file = await loadPicture()
+    const picture = file && (await createImageBitmap(file).catch(() => null))
+    // It was deleted with the other data of this site. The room stays hidden all the same.
+    return picture ? { choice, picture, ...look } : { choice: 'strong', ...look }
+  }
+
+  /** Gives the camera the background that is chosen now. */
+  async #dress() {
+    const lens = this.#lens
+    if (!lens) return
+    if (settings.background === 'none') {
+      this.#undress()
+      this.preparing = false
+      if (this.camera === lens) return
+      this.camera = lens
+      this.onchange()
+      return
+    }
+    const setup = await this.#setup()
+    if (this.#lens !== lens) return
+    if (this.#effect) return this.#effect.set(setup)
+    this.preparing = true
+    try {
+      const { startEffect } = await import('./background/effect')
+      const effect = await startEffect(lens, setup, (why) => this.#broke(effect, why))
+      if (this.#lens !== lens) return effect.stop()
+      effect.track.contentHint = 'motion'
+      this.#effect = effect
+      this.camera = effect.track
+      this.preparing = false
+      this.onchange()
+    } catch (error) {
+      console.warn('No background', error)
+      if (this.#lens === lens) this.#giveUp('failed')
+    }
+  }
+
+  #undress() {
+    this.#effect?.stop()
+    this.#effect = null
+  }
+
+  #broke(effect: Effect, why: Trouble) {
+    // When the camera itself ended, #watch takes care of it.
+    if (this.#effect !== effect || this.#lens?.readyState !== 'live') return
+    const again = why === 'failed' && Date.now() - this.#reopened.effect > 10_000
+    this.#reopened.effect = Date.now()
+    if (!again) return this.#giveUp(why)
+    // Graphics drivers restart now and then.
+    this.#undress()
+    this.camera = null
+    this.preparing = true
+    this.onchange()
+    void this.#next('camera', () => this.#dress())
+  }
+
+  #giveUp(why: Trouble) {
+    this.#drop('camera')
+    this.cameraOn = false
+    this.backgroundProblem = why
+    this.onchange()
   }
 
   #wants(kind: Kind) {
@@ -227,8 +377,7 @@ export class Media {
       this.#take(await navigator.mediaDevices.getUserMedia(constraints))
     } catch (error) {
       if (this.#closed) return
-      this[kind]?.stop()
-      this[kind] = null
+      this.#drop(kind)
       if (kind === 'mic') {
         this.micProblem = problemOf(error)
         this.micOn = false
@@ -286,13 +435,13 @@ export class Media {
     this.cameraOn = on
     if (keep) settings.cameraOn = on
     if (on) {
+      this.backgroundProblem = null
       await this.#next('camera', async () => {
-        if (this.#wants('camera') && !this.camera) await this.#open('camera')
+        if (this.#wants('camera') && !this.#lens) await this.#open('camera')
       })
     } else {
       // Stopping it turns the camera's light off.
-      this.camera?.stop()
-      this.camera = null
+      this.#drop('camera')
     }
     this.onchange()
   }
@@ -307,13 +456,13 @@ export class Media {
       const from = this.facing
       const to = from === 'user' ? 'environment' : 'user'
       // iPhones cannot open two cameras at once, and many other phones neither.
-      this.#release(this.camera)
+      this.#release(this.#lens)
       try {
         this.#take(await this.#look(to), to)
       } catch {
         if (!this.#wants('camera')) return
         await this.#open('camera', { facingMode: { ideal: from } })
-        if (this.camera) this.flipFailed = to
+        if (this.#lens) this.flipFailed = to
       }
     })
     this.flipping = false
@@ -342,7 +491,7 @@ export class Media {
   /** Opens a device again that the phone took away while the app was out of sight. */
   #heal(kind: Kind) {
     void this.#next(kind, async () => {
-      const track = this[kind]
+      const track = this.#source(kind)
       if (!this.#wants(kind) || (track?.readyState === 'live' && !track.muted)) return
       this.#release(track)
       await this.#open(kind)
@@ -360,16 +509,16 @@ export class Media {
 
   /** The camera in use, whether it was picked from the list or by flipping */
   get cameraId() {
-    return this.camera?.getSettings().deviceId ?? settings.cameraId
+    return this.#lens?.getSettings().deviceId ?? settings.cameraId
   }
 
   async useCamera(id: string) {
     const before = settings.cameraId
     settings.cameraId = id
-    if (!this.camera) return
+    if (!this.#lens) return
     await this.#next('camera', async () => {
-      if (this.canFlip) this.#release(this.camera)
-      else if (this.camera) this.#leaving.add(this.camera)
+      if (this.canFlip) this.#release(this.#lens)
+      else if (this.#lens) this.#leaving.add(this.#lens)
       this.facing = 'user'
       await this.#open('camera', { deviceId: { ideal: id } })
     })

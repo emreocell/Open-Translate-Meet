@@ -34,6 +34,8 @@ export default defineConfig({
             '--use-fake-device-for-media-stream',
             '--use-fake-ui-for-media-stream',
             '--auto-select-desktop-capture-source=Entire screen',
+            // Backgrounds need WebGL, also on a computer without a graphics card like the CI.
+            '--enable-unsafe-swiftshader',
           ],
         },
       },

@@ -30,6 +30,7 @@
     menu = true,
     pressed,
     below,
+    beside,
     hint = true,
   }: {
     label: string
@@ -42,6 +43,8 @@
     pressed?: boolean
     /** Opens downwards first, from this edge of the button */
     below?: 'start' | 'end'
+    /** The anchor name of something that has to stay visible. The panel opens next to it */
+    beside?: string
     /** False where the button already shows its label */
     hint?: boolean
   } = $props()
@@ -90,12 +93,12 @@
 <div
   bind:this={panel}
   id="{id}-menu"
-  class={['menu', below]}
+  class={['menu', below, { beside }]}
   popover="auto"
   role={menu ? 'menu' : 'dialog'}
   aria-label={label}
   tabindex="-1"
-  style:position-anchor="--{id}"
+  style:position-anchor={beside ?? `--${id}`}
   ontoggle={toggled}
   onkeydown={(e) => menu && menuKeys(e)}
 >
@@ -140,6 +143,17 @@
         flip-block,
         flip-inline,
         flip-block flip-inline;
+    }
+    .menu.beside {
+      max-block-size: calc(100% - 1rem);
+      position-area: center inline-end;
+      position-try-fallbacks: block-end;
+    }
+    @media (width < 52rem) and (height >= 32rem) {
+      .menu.beside {
+        position-area: block-end;
+        position-try-fallbacks: none;
+      }
     }
   }
   .menu :global([role^='menuitem']) {

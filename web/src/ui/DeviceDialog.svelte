@@ -4,6 +4,7 @@
   import type { Media } from '../lib/media.svelte'
   import { canFloat, canFloatVideo } from '../lib/mini'
   import { settings } from '../lib/settings.svelte'
+  import Backgrounds, { canPaint } from './Backgrounds.svelte'
   import Dialog from './Dialog.svelte'
   import Select from './Select.svelte'
 
@@ -20,6 +21,10 @@
 
   const list = (kind: MediaDeviceKind) => media.devices.filter((d) => d.kind === kind && d.deviceId)
   const canPickSpeaker = 'setSinkId' in HTMLMediaElement.prototype
+
+  const show = (track: MediaStreamTrack) => (video: HTMLVideoElement) => {
+    video.srcObject = new MediaStream([track])
+  }
 
   const health = $derived(call?.health)
   const megabits = (bits: number) =>
@@ -83,6 +88,20 @@
   {@render picker('camera-device', i18n.m.camera, 'videoinput', media.cameraId, (id) =>
     media.useCamera(id),
   )}
+  {#if canPaint()}
+    {#if media.camera && media.cameraOn}
+      {#key media.camera}
+        <video
+          {@attach show(media.camera)}
+          class={{ mirror: media.facing === 'user' }}
+          autoplay
+          muted
+          playsinline
+        ></video>
+      {/key}
+    {/if}
+    <Backgrounds {media} />
+  {/if}
   {#if canPickSpeaker}
     {@render picker(
       'speaker-device',
@@ -169,7 +188,19 @@
     background: var(--accent-text);
     transform-origin: 0 50%;
   }
-  small {
+  video {
+    inline-size: 100%;
+    aspect-ratio: 16 / 9;
+    /* Together with the backgrounds below it fits on a screen. */
+    max-block-size: 30dvb;
+    border-radius: var(--radius);
+    background: var(--coal-1);
+    object-fit: cover;
+  }
+  .mirror {
+    scale: -1 1;
+  }
+  .switch small {
     display: block;
     color: var(--text-soft);
     font-size: 0.875rem;

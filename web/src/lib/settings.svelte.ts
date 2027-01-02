@@ -1,4 +1,5 @@
 // What this browser remembers. Nothing here is sent anywhere except the name and languages.
+import { backgroundFrom, type Background } from './background/choices'
 import type { Corner } from './layout'
 import type { View } from './stage'
 
@@ -18,6 +19,8 @@ interface Saved {
   speakerId: string | null
   micOn: boolean
   cameraOn: boolean
+  /** What others see behind this person. The names are in background/choices.ts */
+  background: Background
   /** Filters noise out of the own voice. It would also filter music */
   noise: boolean
   sounds: boolean
@@ -54,6 +57,7 @@ const DEFAULTS: Saved = {
   speakerId: null,
   micOn: true,
   cameraOn: true,
+  background: 'none',
   noise: true,
   sounds: true,
   mini: true,
@@ -82,6 +86,7 @@ function write(key: string, value: unknown) {
 }
 
 export const settings = $state<Saved>({ ...DEFAULTS, ...read<Partial<Saved>>('otm:settings', {}) })
+settings.background = backgroundFrom(settings.background)
 
 $effect.root(() => {
   $effect(() => write('otm:settings', settings))

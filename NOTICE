@@ -7,4 +7,6 @@ The web app embeds the font Manrope (SIL Open Font License 1.1), icons from Luci
 lottie-web by Airbnb (MIT License), round flags from circle-flags (MIT License), and Noto Animated
 Emoji by Google (CC BY 4.0). The people on the start page do not exist, their photos were made with
 an image model for this project.
+Backgrounds find the person with the MediaPipe Selfie Segmentation models by Google (Apache License
+2.0), which the web app loads from its own server.
 The server contains the Opus codec (BSD 3-Clause License).

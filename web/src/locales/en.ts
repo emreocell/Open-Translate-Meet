@@ -102,6 +102,32 @@ export default {
   miniAuto: 'Open a mini window when I switch tabs',
   miniHint:
     'Opens while the meeting uses your microphone or camera, over https. Your browser may ask the first time.',
+  background: 'Background',
+  backgrounds: {
+    none: 'None',
+    soft: 'Blur',
+    strong: 'Strong blur',
+    picture: 'Own picture',
+    studio: 'Studio',
+    daylight: 'Daylight',
+    evening: 'Evening',
+    arch: 'Arch',
+    flow: 'Flow',
+    lights: 'City lights',
+    aurora: 'Northern lights',
+    night: 'Starry night',
+  },
+  backgroundHint: 'Your picture is changed on this device, before anybody else sees it.',
+  pictureHint: 'Your picture stays on this device. The others see it the right way round.',
+  pictureChange: 'Change picture',
+  pictureRemove: 'Remove picture',
+  pictureProblem: 'This file could not be opened as a picture.',
+  backgroundStarting: 'Getting your background ready …',
+  backgroundProblems: {
+    failed: 'Your background stopped working, so your camera is off.',
+    slow: 'This device is too slow for a background, so your camera is off.',
+  },
+  backgroundWithout: 'Turn on without it',
 
   // Meeting
   meeting: 'Meeting',
