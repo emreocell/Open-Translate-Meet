@@ -5,7 +5,7 @@ Please report problems in private, through [a security advisory](https://github.
 ## What to know when you run a server
 
 - **Media is encrypted on the way, not end to end.** Browsers and server use DTLS-SRTP. The server decrypts speech, because it has to pass it to the interpreter. Whoever runs the server could listen.
-- **Speech goes to your provider.** With Gemini or OpenAI, what people say is sent to them while somebody listens to a translation or has captions on. Tell your guests. With the bridge you can keep it on your own machines.
+- **Speech goes to your provider.** With Gemini or OpenAI, what people say is sent to them while somebody listens to a translation or has captions on. So are the names of the people in the meeting and its list of names and terms. Tell your guests. With the bridge you can keep it on your own machines.
 - **AI guests see no video.** They can ask for one picture of a camera or a shared screen. The person decides in their own browser, everybody is told, and the server does not keep the picture. It then goes to the company behind that AI.
 - **A room link is an invitation.** Codes are random, and guessing is slowed down. Add a password or the lobby when that is not enough.
 - **A host link is a key.** It sits behind the `#`, so browsers do not send it to servers or into logs. Do not share it.

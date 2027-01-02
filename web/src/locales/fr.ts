@@ -133,6 +133,12 @@ export default {
   shareScreen: 'Partager l’écran',
   captions: 'Sous-titres',
   raiseHand: 'Lever la main',
+  glossary: 'Noms et termes',
+  glossaryHint:
+    'Un par ligne. Un nom seul reste tel quel. « = traduction » vaut pour toutes les langues, « = en: traduction » seulement pour l’anglais.',
+  glossaryExample: 'Cloud Run\nrecette = en: acceptance test',
+  glossaryCount: (count) => (count ? n(count, 'entrée', 'entrées') : 'Aucun pour l’instant'),
+  glossaryTooMuch: 'C’est trop : 100 lignes au plus, 200 caractères par ligne et 4 000 en tout.',
   react: 'Réagir',
   more: 'Plus',
   miniWindow: 'Mini-fenêtre',

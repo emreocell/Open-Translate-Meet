@@ -131,6 +131,13 @@ export default {
   shareScreen: 'Bagikan layar',
   captions: 'Teks',
   raiseHand: 'Angkat tangan',
+  glossary: 'Nama dan istilah',
+  glossaryHint:
+    'Satu per baris. Nama saja dibiarkan apa adanya. “= terjemahan” berlaku untuk semua bahasa, “= en: terjemahan” hanya untuk bahasa Inggris.',
+  glossaryExample: 'Cloud Run\nnotulen = en: meeting minutes',
+  glossaryCount: (count) => (count ? `${count} entri` : 'Belum ada'),
+  glossaryTooMuch:
+    'Terlalu banyak: maksimal 100 baris, 200 karakter per baris, dan 4.000 seluruhnya.',
   react: 'Reaksi',
   more: 'Lainnya',
   miniWindow: 'Jendela mini',

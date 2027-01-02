@@ -130,6 +130,13 @@ export default {
   shareScreen: 'Ekran paylaş',
   captions: 'Altyazı',
   raiseHand: 'El kaldır',
+  glossary: 'İsimler ve terimler',
+  glossaryHint:
+    'Her satıra bir tane yaz. Tek başına duran isim olduğu gibi kalır. “= çeviri” her dil için, “= en: çeviri” yalnızca İngilizce için geçerli olur.',
+  glossaryExample: 'Cloud Run\ntutanak = en: meeting minutes',
+  glossaryCount: (count) => (count ? `${count} kayıt` : 'Henüz yok'),
+  glossaryTooMuch:
+    'Bu çok fazla: en çok 100 satır, satır başına 200, toplamda 4.000 karakter olabilir.',
   react: 'Tepki ver',
   more: 'Daha fazla',
   miniWindow: 'Mini pencere',

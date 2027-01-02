@@ -141,6 +141,22 @@ export default {
   shareScreen: 'مشاركة الشاشة',
   captions: 'التسميات التوضيحية',
   raiseHand: 'رفع اليد',
+  glossary: 'الأسماء والمصطلحات',
+  glossaryHint:
+    'واحد في كل سطر. الاسم وحده يبقى كما هو. «\u2066=\u00a0الترجمة\u2069» تسري على كل اللغات، و«\u2066=\u00a0en:\u00a0الترجمة\u2069» على الإنجليزية فقط.',
+  glossaryExample: 'Cloud Run\nمحضر = en: meeting minutes',
+  glossaryCount: (count) =>
+    count
+      ? n(count, {
+          zero: '# عنصر',
+          one: 'عنصر واحد',
+          two: 'عنصران',
+          few: '# عناصر',
+          many: '# عنصرًا',
+          other: '# عنصر',
+        })
+      : 'لا يوجد بعد',
+  glossaryTooMuch: 'هذا كثير: 100 سطر كحد أقصى، و200 حرف في كل سطر، و4000 حرف إجمالًا.',
   react: 'تفاعل',
   more: 'المزيد',
   miniWindow: 'نافذة مصغّرة',

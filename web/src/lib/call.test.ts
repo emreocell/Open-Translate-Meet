@@ -106,6 +106,7 @@ function setup() {
       features,
       knocking: [],
       blocked: [],
+      glossary: '',
       ...over,
     })
   const join = (room = 'abc-defg-hij', over: object = {}) => {

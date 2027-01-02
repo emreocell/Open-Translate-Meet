@@ -129,6 +129,12 @@ export default {
   shareScreen: 'स्क्रीन शेयर करें',
   captions: 'कैप्शन',
   raiseHand: 'हाथ उठाएँ',
+  glossary: 'नाम और शब्द',
+  glossaryHint:
+    'हर पंक्ति में एक लिखें। अकेला नाम वैसा ही रहता है। “= अनुवाद” सभी भाषाओं के लिए है, “= en: अनुवाद” सिर्फ़ अंग्रेज़ी के लिए।',
+  glossaryExample: 'Cloud Run\nकार्यवृत्त = en: meeting minutes',
+  glossaryCount: (count) => (count ? `कुल ${count}` : 'अभी कोई नहीं'),
+  glossaryTooMuch: 'यह बहुत ज़्यादा है: ज़्यादा से ज़्यादा 100 पंक्तियाँ, हर पंक्ति में 200 अक्षर और कुल 4,000।',
   react: 'रिएक्ट करें',
   more: 'और',
   miniWindow: 'मिनी विंडो',

@@ -133,6 +133,12 @@ export default {
   shareScreen: 'Compartilhar tela',
   captions: 'Legendas',
   raiseHand: 'Levantar a mão',
+  glossary: 'Nomes e termos',
+  glossaryHint:
+    'Um por linha. Um nome sozinho fica como está. “= tradução” vale para todos os idiomas, “= en: tradução” só para o inglês.',
+  glossaryExample: 'Cloud Run\nhomologação = en: acceptance testing',
+  glossaryCount: (count) => (count ? n(count, 'entrada', 'entradas') : 'Nenhum ainda'),
+  glossaryTooMuch: 'É demais: no máximo 100 linhas, 200 caracteres em cada uma e 4.000 no total.',
   react: 'Reagir',
   more: 'Mais',
   miniWindow: 'Minijanela',

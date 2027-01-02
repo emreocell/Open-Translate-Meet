@@ -132,6 +132,13 @@ export default {
   shareScreen: 'Bildschirm teilen',
   captions: 'Untertitel',
   raiseHand: 'Hand heben',
+  glossary: 'Namen und Begriffe',
+  glossaryHint:
+    'Ein Eintrag pro Zeile. Ein Name allein bleibt, wie er ist. „= Übersetzung“ gilt für alle Sprachen, „= en: Übersetzung“ nur für Englisch.',
+  glossaryExample: 'Cloud Run\nAbnahme = en: acceptance test',
+  glossaryCount: (count) => (count ? n(count, 'Eintrag', 'Einträge') : 'Noch keine'),
+  glossaryTooMuch:
+    'Das ist zu viel: höchstens 100 Zeilen, 200 Zeichen pro Zeile und 4.000 insgesamt.',
   react: 'Reagieren',
   more: 'Mehr',
   miniWindow: 'Mini-Fenster',

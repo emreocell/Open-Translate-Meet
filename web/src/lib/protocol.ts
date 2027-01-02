@@ -124,6 +124,8 @@ export type ServerMessage =
       features: Features
       knocking: Knock[]
       blocked: Blocked[]
+      /** Names and terms, one per line. Empty for guests */
+      glossary: string
     }
   | { type: 'offer'; sdp: string; uplink: Uplink }
   | { type: 'slots'; slots: Slot[] }
@@ -140,6 +142,7 @@ export type ServerMessage =
   | { type: 'stopped' | 'asked'; what: Power; by: string }
   | { type: 'chatDeleted'; id: number }
   | { type: 'blockedList'; people: Blocked[] }
+  | { type: 'glossary'; text: string }
   /** An AI asks to see one picture of your camera or your screen */
   | { type: 'look'; token: number; agent: PeerId; by: string; screen: boolean }
   /** The question of `look` is over: too late, or the AI is gone */
@@ -199,4 +202,5 @@ export type ClientMessage =
   | { type: 'settings'; locked: boolean; lobby: boolean; allowed: Allowed }
   | { type: 'renameRoom'; name: string }
   | { type: 'password'; password: string | null }
+  | { type: 'glossary'; text: string }
   | { type: 'end' }
