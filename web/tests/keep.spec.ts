@@ -99,7 +99,7 @@ test('a recording outlives a crash of its page', async ({ page, context }) => {
   await expect(left.getByRole('button', { name: 'Keep it' })).toBeFocused()
   await left.getByRole('button', { name: 'Delete for good' }).click()
   await expect(left).toHaveCount(0)
-  expect(await held(later)).toEqual([])
+  await expect.poll(() => held(later)).toEqual([])
   await later.reload()
   await expect(later.getByRole('button', { name: 'Start a meeting' })).toBeVisible()
   await expect(left).toHaveCount(0)
@@ -169,7 +169,7 @@ test('a host picks where the recording goes', async ({ page }) => {
   const found = await examine(page, Buffer.from(data, 'latin1'))
   expect(found.length).toBeGreaterThan(3)
   expect(found.end).toBeCloseTo(found.length, 0)
-  expect(await held(page)).toEqual([])
+  await expect.poll(() => held(page)).toEqual([])
 })
 
 test('without a place on the disk the memory has to do, and the host knows', async ({ page }) => {
