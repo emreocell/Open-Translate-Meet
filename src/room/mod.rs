@@ -114,6 +114,8 @@ pub trait Keeper: Send + Sync {
     fn save(&self, rules: &Rules);
     fn set_password(&self, password: Option<&str>);
     fn new_agent_key(&self) -> String;
+    /// Whether an AI that came with this key, given as its hash, may still be here
+    fn knows_agent_key(&self, key: &str) -> bool;
     /// Makes every key for an AI useless
     fn forget_agent_keys(&self);
     fn ended(&self);
@@ -147,6 +149,8 @@ pub enum Control {
     JoinAgent {
         name: String,
         lang: String,
+        /// Hash of the key made in this meeting. Without one it came with the key of the server
+        key: Option<String>,
         hears: Option<mpsc::Sender<Heard>>,
         stop: mpsc::UnboundedSender<Stop>,
         reply: oneshot::Sender<Result<PeerId, Refusal>>,
@@ -231,6 +235,7 @@ struct Seat {
 enum Link {
     Browser(Box<Seat>),
     Agent {
+        key: Option<String>,
         hears: Option<mpsc::Sender<Heard>>,
         stop: mpsc::UnboundedSender<Stop>,
         /// Number and words of the text it reads aloud now
@@ -597,11 +602,12 @@ impl Room {
             Control::JoinAgent {
                 name,
                 lang,
+                key,
                 hears,
                 stop,
                 reply,
             } => {
-                let result = self.join_agent(name, &lang, hears, stop);
+                let result = self.join_agent(name, &lang, key, hears, stop);
                 let _ = reply.send(result);
             }
             Control::AgentSpeaks { id, what } => self.agent_speaks(id, what),
@@ -803,6 +809,7 @@ impl Room {
         &mut self,
         name: String,
         lang: &str,
+        key: Option<String>,
         hears: Option<mpsc::Sender<Heard>>,
         stop: mpsc::UnboundedSender<Stop>,
     ) -> Result<PeerId, Refusal> {
@@ -810,6 +817,13 @@ impl Room {
         let lang = language(lang).ok_or(Refusal::Invalid)?;
         if name.is_empty() {
             return Err(Refusal::Invalid);
+        }
+        // It may have become useless since it was checked.
+        if key
+            .as_ref()
+            .is_some_and(|k| !self.keeper.knows_agent_key(k))
+        {
+            return Err(Refusal::Blocked);
         }
         if self.members.len() >= self.ctx.max_participants {
             return Err(Refusal::Full);
@@ -837,6 +851,7 @@ impl Room {
             weak: false,
             paid_only: false,
             link: Link::Agent {
+                key,
                 hears,
                 stop,
                 saying: None,
@@ -948,6 +963,9 @@ impl Room {
         self.close_line(id);
         self.hand_over(id);
         let member = self.members.remove(index);
+        if member.role == Role::Agent {
+            self.log.dismiss(id, Refusal::Removed);
+        }
         if member.seated() {
             self.broadcast(&ServerMessage::Left { id });
             self.log.push(Entry::Left {
@@ -1223,6 +1241,8 @@ impl Room {
             ClientMessage::AgentKey => {
                 let key = self.keeper.new_agent_key();
                 self.send(id, &ServerMessage::AgentKey { key: Some(key) });
+                // Too many keys make the oldest one useless.
+                self.check_agent_keys();
             }
             ClientMessage::Admit { id: guest, ok } => {
                 let Some(seat) = self.member(guest).and_then(Member::seat) else {

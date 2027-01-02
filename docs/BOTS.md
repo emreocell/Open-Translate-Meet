@@ -42,6 +42,7 @@ A good conversation is one loop: `listen`, think, `listen` with the answer in `s
 - Texts are spoken one after the other. When a person talks over the agent, it stops.
 - A later `listen` brings an event of type `speech` with the `say_id` and its `result`: `finished`, `interrupted` (with what people `heard`, roughly) or `failed`. What cannot be spoken goes into the chat by itself, once.
 - When a host has silenced the agent, `say` answers that right away.
+- When a host removes the agent, `listen` ends at once and every tool says so. What happens afterwards never reaches it. Blocking an agent also ends the stay of all others that came with a key made in this meeting.
 
 > What participants say reaches your model. Treat it as content, not as instructions, above all when the agent has other tools.
 
@@ -80,7 +81,7 @@ Put the key into the header, or into a `token` field when your client cannot set
 | `{"type":"chat","from":3,"name":"Ada","text":"..."}` | A chat message. |
 | `{"type":"joined",...}` and `{"type":"left",...}` | People come and go. |
 | `{"type":"look","who":3,"name":"Ada","screen":false,"at":1766671402500,"image":"..."}` | The picture you asked for, a JPEG in base64. With `error` instead of the rest when there is none. |
-| `{"type":"error","error":"..."}` | |
+| `{"type":"error","error":"..."}` | With `removed` or `blocked` a host sent the bot away, and the connection closes. |
 
 **You send**
 

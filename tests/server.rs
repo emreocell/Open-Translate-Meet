@@ -2128,6 +2128,81 @@ fn guest(name: &str, lang: &str) -> Value {
     json!({ "name": name, "lang": lang })
 }
 
+#[tokio::test]
+async fn an_ai_that_was_removed_or_blocked_hears_nothing_more() {
+    let server = Server::start(&[]).await;
+    let room = server.create(json!({})).await;
+    let host = json!({ "name": "Ada", "lang": "en", "hostKey": room.host_key });
+    let (mut ada, _) = seated(&server, &room.id, host).await;
+    ada.send(json!({ "type": "agentKey" })).await;
+    let key = ada.wait_for("agentKey").await["key"].clone();
+    let key = key.as_str().unwrap();
+    let bot = async |name: &str, key: &str| {
+        let mut bot = server.socket("/api/bot").await;
+        bot.send(json!({ "type": "join", "room": room.id, "name": name, "token": key }))
+            .await;
+        let id = bot.wait_for("joined").await["id"].clone();
+        (bot, id)
+    };
+    let (mut first, first_id) = bot("First", key).await;
+    let (mut second, second_id) = bot("Second", key).await;
+    let (third, _) = bot("Third", key).await;
+    let (mut trusted, _) = bot("Trusted", MASTER).await;
+
+    let mcp = Mcp::open(&server, key).await;
+    let arguments = json!({ "meeting_id": room.id, "name": "Scribe" });
+    let joined = mcp.call("join_meeting", arguments).await.unwrap();
+    let agent = &joined["agent_id"];
+    let scribe = ada
+        .wait(|m| m["type"] == "person" && m["name"] == "Scribe")
+        .await;
+
+    // It waits for the next words while the host removes it.
+    let listen = |after: &Value| json!({ "agent_id": agent, "after": after, "wait_seconds": 8 });
+    let waiting = mcp.call("listen", listen(&joined["seq"]));
+    let remove = async {
+        sleep(Duration::from_millis(300)).await;
+        ada.send(json!({ "type": "remove", "id": scribe["id"] }))
+            .await;
+        ada.send(json!({ "type": "chat", "text": "secret one" }))
+            .await;
+    };
+    let begun = std::time::Instant::now();
+    let (heard, ()) = tokio::join!(waiting, remove);
+    assert!(begun.elapsed() < Duration::from_secs(4), "it need not wait");
+    assert!(!format!("{heard:?}").contains("secret"), "{heard:?}");
+    let heard = mcp.call("listen", listen(&json!(0))).await.unwrap_err();
+    assert!(heard.contains("no longer in this meeting"), "{heard}");
+    let arguments = json!({ "agent_id": agent, "text": "I am back" });
+    assert!(mcp.call("send_chat", arguments).await.is_err());
+
+    // Removing a bot ends its connection, and the others stay.
+    ada.send(json!({ "type": "remove", "id": first_id })).await;
+    ada.send(json!({ "type": "chat", "text": "secret two" }))
+        .await;
+    let next = first
+        .wait(|m| m["type"] == "error" || m["text"] == "secret two")
+        .await;
+    assert_eq!(next["error"], "removed");
+    first.closes().await;
+    second.wait(|m| m["text"] == "secret two").await;
+
+    // Blocking one makes the keys useless, also for whoever came in with them before.
+    ada.send(json!({ "type": "remove", "id": second_id, "block": true }))
+        .await;
+    ada.send(json!({ "type": "chat", "text": "secret three" }))
+        .await;
+    for mut bot in [second, third] {
+        let next = bot
+            .wait(|m| m["type"] == "error" || m["text"] == "secret three")
+            .await;
+        assert_eq!(next["error"], "blocked");
+        bot.closes().await;
+    }
+    // The key of the server does not belong to this meeting.
+    trusted.wait(|m| m["text"] == "secret three").await;
+}
+
 /// Gemini whose connections for one language break on command.
 async fn breaking_gemini() -> (
     String,

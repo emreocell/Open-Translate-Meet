@@ -21,7 +21,7 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::hub::{Hub, Scope};
+use crate::hub::{GONE, Hub, Scope};
 use crate::room::Control;
 use crate::room::log::Record;
 use crate::room::protocol::{PeerId, Role};
@@ -217,9 +217,7 @@ fn scope(parts: &Parts) -> Result<Scope, String> {
 
 impl Meetings {
     fn agent(&self, parts: &Parts, id: &str) -> Result<Arc<crate::hub::Agent>, String> {
-        self.hub
-            .agent(id, &scope(parts)?)
-            .ok_or_else(|| "unknown agent_id. Call join_meeting again".to_string())
+        self.hub.agent(id, &scope(parts)?)
     }
 
     async fn participants(&self, room: &str) -> Vec<Participant> {
@@ -304,12 +302,13 @@ impl Meetings {
         Extension(parts): Extension<Parts>,
         Parameters(join): Parameters<JoinMeeting>,
     ) -> Answer<Joined> {
-        if !scope(&parts)?.covers(&join.meeting_id) {
+        let scope = scope(&parts)?;
+        if !scope.covers(&join.meeting_id) {
             return Err("this key does not open that meeting".into());
         }
         let joined = self
             .hub
-            .join_agent(&join.meeting_id, &join.name, &join.language, None)
+            .join_agent(&join.meeting_id, &scope, &join.name, &join.language, None)
             .await;
         let (agent_id, agent) = joined.map_err(|r| format!("could not join: {r:?}"))?;
         let participants = self.participants(&join.meeting_id).await;
@@ -342,10 +341,13 @@ impl Meetings {
         let mut events = Vec::new();
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let news = log.wait(seq, left).await;
+            let news = log.wait(own, seq, left).await;
             seq = news.last().map_or(seq, |e| e.seq);
             events.extend(news.into_iter().filter(|e| e.is_for(own)));
             let meeting_ended = log.closed();
+            if events.is_empty() && !meeting_ended && log.gone(own).is_some() {
+                return Err(GONE.into());
+            }
             if events.iter().any(Record::is_urgent) || meeting_ended || left.is_zero() {
                 return Ok(Json(Heard {
                     events,

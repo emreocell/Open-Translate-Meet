@@ -280,7 +280,27 @@ impl Room {
             Refusal::Removed
         };
         self.send(id, &ServerMessage::Removed { reason });
+        self.dismiss(id, reason);
+        if block && role == Role::Agent {
+            self.check_agent_keys();
+        }
+    }
+
+    /// Ends somebody's stay. An AI also stops talking, and its connection learns why.
+    fn dismiss(&mut self, id: PeerId, reason: Refusal) {
+        if self.member(id).is_some_and(|m| m.role == Role::Agent) {
+            self.quiet(id, Stop::Silenced);
+            self.log.dismiss(id, reason);
+        }
         self.remove(id);
+    }
+
+    /// AIs whose key became useless leave.
+    pub(super) fn check_agent_keys(&mut self) {
+        let useless = |m: &&Member| matches!(&m.link, Link::Agent { key: Some(key), .. } if !self.keeper.knows_agent_key(key));
+        let gone: Vec<_> = self.members.iter().filter(useless).map(|m| m.id).collect();
+        gone.into_iter()
+            .for_each(|id| self.dismiss(id, Refusal::Blocked));
     }
 
     pub(super) fn is_blocked(&self, device: Option<&str>) -> bool {

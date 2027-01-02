@@ -16,6 +16,7 @@ use tokio::time::timeout;
 use crate::audio::{VOICE_RATE, VoiceIn, pcm_from_bytes, pcm_to_bytes};
 use crate::hub::{Agent, Hub};
 use crate::room::log::Entry;
+use crate::room::protocol::Refusal;
 use crate::room::{Control, Handle, PeerId};
 use crate::server::{App, bearer};
 use crate::translate::resample;
@@ -85,6 +86,12 @@ async fn fail(mut socket: WebSocket, error: &str) {
     let _ = socket.send(Message::Close(None)).await;
 }
 
+/// As browsers get it, such as `full`
+fn word(reason: Refusal) -> String {
+    let reason = serde_json::to_value(reason).unwrap_or_default();
+    reason.as_str().unwrap_or("refused").into()
+}
+
 async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
     let first = timeout(Duration::from_secs(10), socket.recv()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
@@ -101,18 +108,17 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
         return fail(socket, "the first message must be a join message").await;
     };
     let scope = token.or(header).and_then(|key| hub.authorize(&key));
-    if !scope.is_some_and(|s| s.covers(&room)) {
+    let Some(scope) = scope.filter(|s| s.covers(&room)) else {
         return fail(socket, "this key does not open that room").await;
-    }
+    };
     let (hears, mut heard) = mpsc::channel(512);
     let joined = hub
-        .join_agent(&room, &name, &language, listen.then_some(hears))
+        .join_agent(&room, &scope, &name, &language, listen.then_some(hears))
         .await;
     let (id, agent) = match joined {
         Ok(joined) => joined,
         Err(reason) => {
-            let reason = serde_json::to_value(reason).unwrap_or_default();
-            return fail(socket, reason.as_str().unwrap_or("refused")).await;
+            return fail(socket, &word(reason)).await;
         }
     };
     // Stays the same for this bot, also when another provider with another rate takes over.
@@ -127,7 +133,7 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
     let log = agent.handle.log.clone();
     let mut seen = log.last();
     let mut alive = tokio::time::interval(Duration::from_secs(20));
-    loop {
+    'meeting: loop {
         tokio::select! {
             Some(heard) = heard.recv() => {
                 let mut frame = heard.speaker.0.to_le_bytes().to_vec();
@@ -141,7 +147,7 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
                     break;
                 }
             }
-            records = log.wait(seen, Duration::from_secs(60)) => {
+            records = log.wait(agent.peer, seen, Duration::from_secs(60)) => {
                 for record in &records {
                     seen = record.seq;
                     // Bots see their own words as well, but not how it went for others.
@@ -150,8 +156,12 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
                     }
                     let text = serde_json::to_string(record).expect("records always serialize");
                     if socket.send(Message::text(text)).await.is_err() {
-                        break;
+                        break 'meeting;
                     }
+                }
+                if let Some(reason) = agent.gone() {
+                    hub.leave_agent(&id);
+                    return fail(socket, &word(reason)).await;
                 }
                 if log.closed() {
                     break;
@@ -159,7 +169,7 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
             }
             _ = alive.tick() => {
                 // Keeps the agent from expiring, and finds out when the bot is gone.
-                hub.agent(&id, &crate::hub::Scope::Everything);
+                let _ = hub.agent(&id, &crate::hub::Scope::Everything);
                 if socket.send(Message::Ping(Default::default())).await.is_err() {
                     break;
                 }

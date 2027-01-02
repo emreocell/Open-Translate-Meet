@@ -24,6 +24,9 @@ use crate::{same_secret, secret};
 const MAX_ROOMS: usize = 20_000;
 const AGENT_IDLE: Duration = Duration::from_secs(15 * 60);
 
+pub const GONE: &str = "you are no longer in this meeting, because you left or a host removed you. \
+    Join again only if your user asks you to";
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Record {
     id: String,
@@ -58,6 +61,13 @@ pub struct Agent {
     last_used: Mutex<Instant>,
 }
 
+impl Agent {
+    /// Why it is no longer in the meeting, unless it is
+    pub fn gone(&self) -> Option<Refusal> {
+        self.handle.log.gone(self.peer)
+    }
+}
+
 impl Drop for Agent {
     fn drop(&mut self) {
         let _ = self
@@ -83,14 +93,18 @@ pub struct Hub {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scope {
     Everything,
-    Room(String),
+    /// One meeting, and the hash of the key made in it
+    Room {
+        id: String,
+        key: String,
+    },
 }
 
 impl Scope {
     pub fn covers(&self, room: &str) -> bool {
         match self {
             Scope::Everything => true,
-            Scope::Room(id) => id == room,
+            Scope::Room { id, .. } => id == room,
         }
     }
 }
@@ -186,6 +200,7 @@ impl Hub {
                     self.agents.lock().unwrap().retain(|_, a| {
                         a.last_used.lock().unwrap().elapsed() < AGENT_IDLE
                             && !a.handle.control.is_closed()
+                            && a.gone().is_none()
                     });
                     let ttl = self.config.room_ttl_hours.saturating_mul(3_600_000);
                     let mut rooms = self.rooms.lock().unwrap();
@@ -360,21 +375,30 @@ impl Hub {
         known
             .iter()
             .any(|k| same_secret(k, &hashed))
-            .then(|| Scope::Room(room.to_string()))
+            .then(|| Scope::Room {
+                id: room.to_string(),
+                key: hashed.clone(),
+            })
     }
 
     pub async fn join_agent(
         self: &Arc<Self>,
         room: &str,
+        scope: &Scope,
         name: &str,
         lang: &str,
         hears: Option<mpsc::Sender<Heard>>,
     ) -> Result<(String, Arc<Agent>), Refusal> {
+        let key = match scope {
+            Scope::Everything => None,
+            Scope::Room { key, .. } => Some(key),
+        };
         let (stop, stops) = mpsc::unbounded_channel();
         let (handle, joined) = self
             .ask(room, |reply| Control::JoinAgent {
                 name: name.to_string(),
                 lang: lang.to_string(),
+                key: key.cloned(),
                 hears: hears.clone(),
                 stop: stop.clone(),
                 reply,
@@ -418,10 +442,16 @@ impl Hub {
         Ok((id, agent))
     }
 
-    pub fn agent(&self, id: &str, scope: &Scope) -> Option<Arc<Agent>> {
-        let agent = self.agents.lock().unwrap().get(id).cloned()?;
+    pub fn agent(&self, id: &str, scope: &Scope) -> Result<Arc<Agent>, String> {
+        let agent = self.agents.lock().unwrap().get(id).cloned();
+        let agent = agent
+            .filter(|a| scope.covers(&a.room))
+            .ok_or("unknown agent_id. Call join_meeting again")?;
+        if agent.gone().is_some() {
+            return Err(GONE.into());
+        }
         *agent.last_used.lock().unwrap() = Instant::now();
-        scope.covers(&agent.room).then_some(agent)
+        Ok(agent)
     }
 
     /// Lets an agent speak. Returns the number of the text, which its log uses later.
@@ -489,6 +519,11 @@ impl Keeper for RoomKeeper {
         });
     }
 
+    fn knows_agent_key(&self, key: &str) -> bool {
+        self.with(|_, e| e.record.agent_keys.iter().any(|k| same_secret(k, key)))
+            .unwrap_or(false)
+    }
+
     fn forget_agent_keys(&self) {
         self.with(|hub, e| {
             e.record.agent_keys.clear();
@@ -531,7 +566,10 @@ mod tests {
 
     #[test]
     fn a_room_key_covers_only_its_room() {
-        let scope = Scope::Room("a".into());
+        let scope = Scope::Room {
+            id: "a".into(),
+            key: "k".into(),
+        };
         assert!(scope.covers("a") && !scope.covers("b"));
         assert_ne!(hash("a", "k"), hash("b", "k"));
     }

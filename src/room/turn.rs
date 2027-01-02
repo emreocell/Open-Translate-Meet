@@ -375,6 +375,9 @@ mod tests {
         fn new_agent_key(&self) -> String {
             String::new()
         }
+        fn knows_agent_key(&self, _: &str) -> bool {
+            true
+        }
         fn forget_agent_keys(&self) {}
         fn ended(&self) {}
     }
@@ -429,7 +432,7 @@ mod tests {
         let (ada, _) = room.join(serde_json::from_value(hello).unwrap(), false, out);
         let (stop, mut stops) = mpsc::unbounded_channel();
         let mut agent = |name: &str| {
-            let joined = room.join_agent(name.into(), "en", None, stop.clone());
+            let joined = room.join_agent(name.into(), "en", None, None, stop.clone());
             joined.unwrap_or_else(|_| panic!("no seat"))
         };
         let (claude, other) = (agent("Claude"), agent("Other"));
