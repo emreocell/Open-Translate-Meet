@@ -3,6 +3,12 @@ import type { PeerId, Person } from './protocol'
 /** Chrome, Edge and new versions of Firefox can keep a real page above all other windows. */
 export const canFloat = typeof window !== 'undefined' && 'documentPictureInPicture' in window
 
+/** Phones and Safari can do that with a video only. */
+export const canFloatVideo =
+  typeof document !== 'undefined' &&
+  document.pictureInPictureEnabled === true &&
+  'captureStream' in HTMLCanvasElement.prototype
+
 /** Who has the floor, for a view with room for one. */
 export interface Floor {
   id: PeerId | null

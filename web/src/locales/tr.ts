@@ -95,6 +95,8 @@ export default {
   micLevel: 'Mikrofon seviyesi',
   sounds: 'Biri gelince, gidince ya da yazınca ses çal',
   miniAuto: 'Sekme değiştirince mini pencere aç',
+  miniHint:
+    'Toplantı mikrofonunu veya kameranı kullanırken, https adreslerde açılır. Tarayıcın ilk seferde izin isteyebilir.',
 
   meeting: 'Toplantı',
   participants: 'Katılımcılar',

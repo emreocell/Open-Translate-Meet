@@ -98,6 +98,8 @@ export default {
   micLevel: 'Nivel del micrófono',
   sounds: 'Sonidos cuando alguien entra, sale o escribe',
   miniAuto: 'Abrir una miniventana al cambiar de pestaña',
+  miniHint:
+    'Se abre con https mientras la reunión usa tu micrófono o tu cámara. Puede que el navegador pregunte la primera vez.',
 
   meeting: 'Reunión',
   participants: 'Participantes',

@@ -10,11 +10,11 @@
     Video,
     VideoOff,
   } from '@lucide/svelte'
-  import { untrack } from 'svelte'
   import type { Call } from '../lib/call.svelte'
+  import { watchFloor } from '../lib/floor.svelte'
   import { i18n } from '../lib/i18n.svelte'
   import type { Media } from '../lib/media.svelte'
-  import { follow, frame, NOBODY } from '../lib/mini'
+  import { frame } from '../lib/mini'
   import { settings } from '../lib/settings.svelte'
   import Captions from './Captions.svelte'
   import LookCard from './LookCard.svelte'
@@ -24,17 +24,7 @@
   /** The meeting in a small window above all others, for the time its tab is in the background. */
   let { call, media, leave }: { call: Call; media: Media; leave: () => void } = $props()
 
-  let floor = $state.raw(NOBODY)
-  $effect(() => {
-    const look = () => {
-      const others = call.speaking.filter((id) => id !== call.me)
-      floor = follow(floor, others, Date.now())
-    }
-    untrack(look)
-    const timer = setInterval(look, 200)
-    return () => clearInterval(timer)
-  })
-
+  const floor = watchFloor(() => call)
   const view = $derived(frame(call.people, call.me, floor.id))
   const hand = $derived(call.self?.hand ?? false)
   const guest = $derived(call.knocking[0])

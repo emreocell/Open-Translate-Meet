@@ -95,6 +95,8 @@ export default {
   micLevel: 'Level mikrofon',
   sounds: 'Bunyikan saat orang masuk, keluar, atau menulis',
   miniAuto: 'Buka jendela mini saat saya pindah tab',
+  miniHint:
+    'Terbuka lewat https selama rapat memakai mikrofon atau kamera Anda. Browser mungkin bertanya saat pertama kali.',
 
   meeting: 'Rapat',
   participants: 'Peserta',

@@ -39,7 +39,7 @@
   import { actionFor, cap, focusOf } from '../lib/keys'
   import { nativeName } from '../lib/languages'
   import type { Media } from '../lib/media.svelte'
-  import { canFloat } from '../lib/mini'
+  import { canFloat, canFloatVideo } from '../lib/mini'
   import type { Power } from '../lib/protocol'
   import { Notices } from '../lib/notices.svelte'
   import { page } from '../lib/page.svelte'
@@ -57,6 +57,7 @@
   import Dialog from './Dialog.svelte'
   import LeaveDialog from './LeaveDialog.svelte'
   import PersonDialogs from './PersonDialogs.svelte'
+  import Picture from './Picture.svelte'
   import Emoji from './Emoji.svelte'
   import FlipButton from './FlipButton.svelte'
   import InviteDialog from './InviteDialog.svelte'
@@ -108,6 +109,11 @@
   const narrow = new MediaQuery('width < 53rem')
   const behind = $derived(!!panel && !full && narrow.current)
   let mini = $state.raw<Window | null>(null)
+  /** Where only a video can float */
+  let picture = $state<Picture>()
+  let pictured = $state(false)
+  const floats = canFloat || canFloatVideo
+  const floating = $derived(!!mini || pictured)
   let clockNow = $state(Date.now())
   /** The emoji someone points at, which then moves */
   let lively = $state('')
@@ -452,9 +458,15 @@
     else call.leave()
   }
 
+  function unfloat() {
+    mini?.close()
+    void picture?.close().catch(() => {})
+  }
+
   /** The mini window: the speaker or the shared screen, above every other window. */
   async function float() {
-    if (mini) return mini.close()
+    if (floating) return unfloat()
+    if (!canFloat) return picture?.float()
     const api = (window as any).documentPictureInPicture
     const opened: Window = await api.requestWindow({ width: 400, height: 300 })
     for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) {
@@ -483,9 +495,10 @@
   }
 
   // The browser asks for the mini window when someone goes to another tab during a call. Only then
-  // may it open without a click. Coming back closes it.
+  // may it open without a click, and only for pages with https that use a microphone or camera.
+  // Coming back closes it.
   $effect(() => {
-    if (!canFloat || !settings.mini) return
+    if (!floats || !settings.mini) return
     let byItself = false
     const set = (handler: (() => void) | null) => {
       try {
@@ -496,7 +509,7 @@
       }
     }
     set(() => {
-      if (mini) return
+      if (floating) return
       byItself = true
       void float().catch(() => (byItself = false))
     })
@@ -509,9 +522,9 @@
       }
       if (byItself) {
         byItself = false
-        mini?.close()
-      } else if (!mini && !offered && call.others.length && Date.now() - left > 1500) {
-        // Some browsers never ask, Brave for one. There it takes a click.
+        unfloat()
+      } else if (!floating && !offered && Date.now() - left > 1500) {
+        // It did not ask, so here it takes a click.
         offered = true
         const run = () => void float().catch(() => {})
         notices.add(i18n.m.miniOffer, { action: { label: i18n.m.open, run } })
@@ -803,10 +816,10 @@
           {@render reactions(close)}
         {/snippet}
       </Menu>
-      {#if canFloat}
+      {#if floats}
         <button
           class="round plain wide-only"
-          aria-pressed={!!mini}
+          aria-pressed={floating}
           aria-label={i18n.m.miniWindow}
           data-tip={i18n.m.miniWindow}
           onclick={() => void float().catch(() => {})}
@@ -833,6 +846,17 @@
                 onclick={item(() => call.setCaptions((settings.captions = !settings.captions)))}
               >
                 <CaptionsIcon />{i18n.m.captions}
+              </button>
+            </div>
+          {/if}
+          {#if floats}
+            <div class="narrow-only">
+              <button
+                role="menuitemcheckbox"
+                aria-checked={floating}
+                onclick={item(() => void float().catch(() => {}))}
+              >
+                <PictureInPicture2 />{i18n.m.miniWindow}
               </button>
             </div>
           {/if}
@@ -921,6 +945,10 @@
       {/if}
     </div>
   </footer>
+
+  {#if !canFloat && canFloatVideo}
+    <Picture {call} {media} bind:this={picture} bind:open={pictured} />
+  {/if}
 
   <div class="notices" role="region" aria-label={i18n.m.notifications}>
     {#if call.status === 'reconnecting'}
