@@ -54,6 +54,14 @@ export type CallEvent =
 type Device = Exclude<Power, 'chat'>
 const DEVICES: Device[] = ['mic', 'camera', 'screen']
 
+/** What a page needs to sit down in the very same seat again */
+export interface Seat {
+  resume: string
+  hello: Hello
+  /** What the server knew to be on */
+  had: Record<Device, boolean>
+}
+
 export interface Reaction {
   key: number
   id: PeerId
@@ -103,6 +111,8 @@ export class Call {
   reactions = $state<Reaction[]>([])
   notes = $state<Notes>(noNotes())
   agentKey = $state<string | null>(null)
+  /** This page was loaded again in the middle of the meeting */
+  returned = $state(false)
   /** While waiting at the door: whether somebody is there who could open it */
   attended = $state(true)
   /** The person a dialog is open about */
@@ -136,6 +146,10 @@ export class Call {
   #url = ''
   #hello: Hello | null = null
   #resume: string | undefined
+  /** Whether the server has let us in since `join` */
+  #seated = false
+  /** From the page before a reload */
+  #had: Seat['had'] | undefined
   #socket: WebSocket | null = null
   #pc: RTCPeerConnection | null = null
   /** Media connections that failed in a row */
@@ -179,12 +193,16 @@ export class Call {
     return this.streams.get(`${id}:${track}`)
   }
 
-  join(room: string, hello: Hello) {
+  /** With a seat it goes on where the page before a reload was. */
+  join(room: string, hello: Hello, seat?: Seat) {
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/rooms/${room}/ws`
     if (url !== this.#url) this.#forget()
     this.#url = url
     this.#hello = hello
-    this.#resume = undefined
+    this.#resume = seat?.resume
+    this.#had = seat?.had
+    this.#seated = false
+    this.returned = !!seat
     this.#lostAt = 0
     this.reason = null
     this.status = 'joining'
@@ -203,6 +221,19 @@ export class Call {
   leave() {
     this.send({ type: 'leave' })
     this.#finish('left')
+  }
+
+  get seat(): Seat | null {
+    const { self } = this
+    if (!self || !this.#resume || !this.#hello) return null
+    // The rest is a secret, or this browser knows it anyway.
+    const { name, lang, spoken, interpret, captions } = this.#hello
+    const { mic, camera, screen } = self
+    return {
+      resume: this.#resume,
+      hello: { name, lang, spoken, interpret, captions },
+      had: { mic, camera, screen },
+    }
   }
 
   /** Nothing of one meeting may show up in the next. */
@@ -341,11 +372,11 @@ export class Call {
     if (socket !== this.#socket || this.status === 'over' || this.status === 'idle') return
     this.#closeConnection()
     this.#lostAt ||= Date.now()
-    if (!this.#resume && this.status === 'joining' && this.#attempt >= 2) {
+    if (!this.#seated && this.status === 'joining' && this.#attempt >= 2) {
       return this.#finish('offline')
     }
     if (Date.now() - this.#lostAt > GIVE_UP) return this.#finish('offline')
-    if (this.#resume) this.status = 'reconnecting'
+    if (this.#seated) this.status = 'reconnecting'
     const wait = Math.min(500 * 2 ** this.#attempt++, 8000)
     clearTimeout(this.#retry)
     this.#retry = window.setTimeout(() => this.#connect(), wait)
@@ -420,7 +451,7 @@ export class Call {
         // A restarted server gives the same numbers to others, so only the seat tells.
         const same = message.resume === this.#resume
         // What the server knew before the connection broke
-        const before = same ? this.self : undefined
+        const before = same ? (this.#seated ? this.self : this.#had) : undefined
         // A new seat can mean a new meeting, where the same ids belong to others.
         if (!same) this.looks.forget()
         if (!same && !overlaps(this.lines, message.lines) && !overlaps(this.chat, message.chat)) {
@@ -437,6 +468,7 @@ export class Call {
         this.looks.drop()
         this.looks.keep(message.people.map((p) => p.id))
         this.#resume = message.resume
+        this.#seated = true
         this.room = message.room
         this.people = message.people
         this.lines = merge(this.lines, message.lines, MAX_LINES)
@@ -577,7 +609,7 @@ export class Call {
    * After a lost connection, what the server no longer knows as on was turned off by a host in the
    * meantime, and must not come back by itself.
    */
-  #followRules(before: Person | undefined) {
+  #followRules(before: Seat['had'] | undefined) {
     const self = this.self
     if (!self) return
     for (const what of DEVICES) {

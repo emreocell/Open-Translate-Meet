@@ -124,6 +124,8 @@ export default {
   notSent: 'Nicht gesendet, weil die Verbindung unterbrochen ist. Dein Text bleibt hier.',
   notesReady: 'Die Notizen sind fertig.',
   passwordNow: 'Dieses Meeting hat jetzt ein Passwort. Gib es ein, um teilzunehmen.',
+  comingBack: 'Zurück ins Meeting…',
+  needsClick: 'Der Browser braucht einen Klick, bevor alles wieder so läuft wie vor dem Neuladen.',
   languageAndSound: 'Sprache und Dolmetscher',
   originalVolume: 'Originalstimme unter dem Dolmetscher',
   captionSize: 'Untertitelgröße',

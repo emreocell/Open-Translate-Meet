@@ -121,6 +121,8 @@ export default {
   notSent: '接続が切れているため送信できませんでした。入力した内容はここに残ります。',
   notesReady: 'メモができました。',
   passwordNow: 'この会議にパスワードが設定されました。入力して参加してください。',
+  comingBack: '会議に戻っています…',
+  needsClick: '再読み込みの前と同じように使うには、ブラウザで一度クリックが必要です。',
   languageAndSound: '言語と通訳',
   originalVolume: '通訳中の原音の音量',
   captionSize: '字幕のサイズ',

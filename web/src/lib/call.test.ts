@@ -307,3 +307,48 @@ describe('a page that goes away', () => {
     expect(call.status).toBe('over')
   })
 })
+
+describe('a page that was loaded again', () => {
+  it('sits down in the same seat, with nothing secret kept', () => {
+    const first = setup()
+    expect(first.call.seat).toBeNull()
+    first.join()
+    const { seat } = first.call
+    expect(seat).toEqual({
+      resume: 'seat-1',
+      hello: { name: 'Ada', lang: 'en', interpret: true, captions: true },
+      had: { mic: true, camera: true, screen: false },
+    })
+
+    const { call, media, events, welcome } = setup()
+    call.join('abc-defg-hij', seat!.hello, seat!)
+    expect(call.returned).toBe(true)
+    socket().open()
+    expect(socket().sent[0]).toMatchObject({ type: 'join', resume: 'seat-1', name: 'Ada' })
+    // A host muted them between the two pages.
+    welcome({ people: [person(1, { camera: true }), person(2)] })
+    expect([media.micOn, media.cameraOn]).toEqual([false, true])
+    expect(events).toContainEqual({ kind: 'stopped', what: 'mic', by: null })
+  })
+
+  it('turns nothing off in a new seat, and shows no empty meeting without a server', () => {
+    const { call, media, welcome } = setup()
+    const seat = { resume: 'old', hello, had: { mic: true, camera: true, screen: false } }
+    call.join('abc-defg-hij', hello, seat)
+    socket().drop()
+    expect(call.status).toBe('joining')
+    vi.advanceTimersByTime(600)
+    socket().open()
+    welcome({ people: [person(1)] })
+    expect(media.micOn).toBe(true)
+
+    call.join('abc-defg-hij', hello, seat)
+    for (let i = 0; i < 3; i++) {
+      socket().drop()
+      vi.advanceTimersByTime(2000)
+    }
+    expect([call.status, call.reason]).toEqual(['over', 'offline'])
+    call.join('abc-defg-hij', hello)
+    expect(call.returned).toBe(false)
+  })
+})

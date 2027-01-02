@@ -122,6 +122,9 @@ export default {
   notSent: 'Tidak terkirim karena koneksi terputus. Teks Anda tetap ada di sini.',
   notesReady: 'Catatan sudah siap.',
   passwordNow: 'Rapat ini sekarang memakai sandi. Ketik untuk bergabung.',
+  comingBack: 'Kembali ke rapat…',
+  needsClick:
+    'Browser butuh satu klik agar semuanya berjalan seperti sebelum halaman dimuat ulang.',
   languageAndSound: 'Bahasa dan penerjemah',
   originalVolume: 'Suara asli di bawah penerjemah',
   captionSize: 'Ukuran teks',

@@ -124,6 +124,9 @@ export default {
   notSent: 'Não enviado porque a conexão caiu. Seu texto continua aqui.',
   notesReady: 'As anotações estão prontas.',
   passwordNow: 'Esta reunião agora tem senha. Digite-a para entrar.',
+  comingBack: 'Voltando para a reunião…',
+  needsClick:
+    'O navegador precisa de um clique para tudo voltar a funcionar como antes de recarregar.',
   languageAndSound: 'Idioma e intérprete',
   originalVolume: 'Voz original sob o intérprete',
   captionSize: 'Tamanho da legenda',

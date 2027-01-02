@@ -127,6 +127,8 @@ export default {
   notSent: 'Not sent, because the connection is interrupted. Your text stays here.',
   notesReady: 'The notes are ready.',
   passwordNow: 'This meeting has a password now. Type it to join.',
+  comingBack: 'Coming back to the meeting…',
+  needsClick: 'The browser needs one click before everything works as it did before the reload.',
   languageAndSound: 'Language and interpreter',
   originalVolume: 'Original voice under the interpreter',
   captionSize: 'Caption size',

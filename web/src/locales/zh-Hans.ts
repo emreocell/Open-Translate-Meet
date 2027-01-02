@@ -121,6 +121,8 @@ export default {
   notSent: '连接已中断，未能发送。你输入的内容会保留在这里。',
   notesReady: '纪要已写好。',
   passwordNow: '此会议现在设置了密码。请输入密码后加入。',
+  comingBack: '正在返回会议…',
+  needsClick: '页面已重新加载。请点击一下，浏览器才能让一切恢复原样。',
   languageAndSound: '语言和口译',
   originalVolume: '口译时的原声音量',
   captionSize: '字幕大小',

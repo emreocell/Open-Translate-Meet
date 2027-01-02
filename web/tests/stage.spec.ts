@@ -181,7 +181,6 @@ test('the choice of a view stays, and all people fit into it', async ({ page }) 
   }
 
   await page.reload()
-  await join(page, 'Ada')
   await expect(page.locator('.focus')).toHaveCount(1)
   await page.getByRole('button', { name: 'More', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Layout' }).click()
@@ -222,9 +221,8 @@ test('the own picture can be hidden, moved to a corner and shown again', async (
   await expect.poll(place).toBe('bottom right')
 
   await page.reload()
-  await join(page, 'Ada')
-  // The seat from before the reload stays free for a while.
-  await expect.poll(place, { timeout: 40_000 }).toBe('bottom right')
+  await expect(picture(page, 'You')).toBeVisible()
+  await expect.poll(place).toBe('bottom right')
 
   await picture(page, 'You').hover()
   await page.getByRole('button', { name: 'Hide my picture' }).click()
