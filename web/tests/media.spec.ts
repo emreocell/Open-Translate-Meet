@@ -242,6 +242,34 @@ test('the shortcuts are listed and work', async ({ page }) => {
   )
 })
 
+test('keyboard focus follows the side panel and returns to its button', async ({ page }) => {
+  await host(page)
+  const chat = page.getByRole('button', { name: 'Chat', exact: true })
+  const transcript = page.getByRole('button', { name: 'Transcript', exact: true })
+  const close = page.getByRole('complementary').getByRole('button', { name: 'Close' })
+
+  await chat.focus()
+  await page.keyboard.press('Enter')
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(page.getByLabel('Write a message')).toBeFocused()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Enter')
+  await expect(chat).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(transcript).toBeFocused()
+
+  await page.setViewportSize({ width: 390, height: 720 })
+  await page.keyboard.press('Space')
+  await expect(close).toBeFocused()
+  await expect(page.locator('footer')).toHaveJSProperty('inert', true)
+  await page.keyboard.press('Alt+p')
+  await expect(page.getByRole('complementary', { name: 'People' })).toBeVisible()
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(page.getByRole('button', { name: /^People,/ })).toBeFocused()
+})
+
 test('the title counts what waits', async ({ browser, page }) => {
   const url = await host(page)
   const bora = await guest(browser, url, 'Bora')

@@ -28,7 +28,8 @@
     VideoOff,
     X,
   } from '@lucide/svelte'
-  import { mount, unmount, untrack } from 'svelte'
+  import { mount, tick, unmount, untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import type { ServerConfig } from '../lib/api'
   import { attention } from '../lib/attention.svelte'
   import { covered } from '../lib/attention'
@@ -81,6 +82,9 @@
   // Whoever comes first sees the way in for the others, where it does not cover the picture.
   const first = untrack(() => !call.others.length) && innerWidth >= 1000 && !route.now.embedded
   let panel = $state<Panel | null>(first ? 'people' : null)
+  const panelButtons: Partial<Record<Panel, HTMLButtonElement>> = {}
+  let side = $state<HTMLElement>()
+  let closeButton = $state<HTMLButtonElement>()
   /** The newest message this person has had in front of them */
   let seen = $state(untrack(() => call.chat.at(-1)?.id ?? 0))
   const unread = $derived(call.chat.filter((c) => c.id > seen && c.from !== call.me).length)
@@ -94,6 +98,9 @@
   let hideMe = $state(false)
   /** One picture fills the window */
   let full = $state(false)
+  // Below this width the panel covers the room. Don't tab to controls behind it.
+  const narrow = new MediaQuery('(width < 53rem)')
+  const behindPanel = $derived(!!panel && !full && narrow.current)
   let mini = $state.raw<Window | null>(null)
   let clockNow = $state(Date.now())
   /** The emoji someone points at, which then moves */
@@ -187,12 +194,28 @@
   $effect(() => {
     if (!greeting || !call.others.length) return
     greeting = false
-    if (untrack(() => panel) === 'people') panel = null
+    untrack(() => {
+      if (panel === 'people') closePanel()
+    })
   })
 
-  function open(next: Panel) {
+  function closePanel() {
+    // Only return focus if the control that has it is about to disappear.
+    const back = panel && side?.contains(document.activeElement) ? panelButtons[panel] : null
+    panel = null
+    if (back) void tick().then(() => back.focus())
+  }
+
+  function open(next: Panel, keyboard = false) {
     greeting = false
-    panel = panel === next ? null : next
+    if (panel === next) return closePanel()
+    panel = next
+    // The panel comes before its button in the tab order. Keep shortcuts available
+    // and leave the on-screen keyboard closed until someone chooses the text field.
+    if (keyboard) pointed = false
+    if (keyboard || narrow.current) {
+      void tick().then(() => closeButton?.focus({ focusVisible: keyboard }))
+    }
   }
 
   function announce(event: CallEvent) {
@@ -499,7 +522,7 @@
         return call.send({ type: 'hand', up: !hand })
       case 'chat':
       case 'people':
-        return open(action)
+        return open(action, true)
       case 'view':
         showView = true
         break
@@ -598,7 +621,7 @@
   class={['room', { 'with-panel': panel, typing: keyboard.bottom, full }]}
   style:inset-block="{keyboard.top}px {keyboard.bottom}px"
 >
-  <header>
+  <header inert={behindPanel}>
     <Logo size={24} />
     <h1>{call.room?.name || i18n.m.meeting}</h1>
     <button class="code" onclick={copyLink} data-tip={i18n.m.copyLink}>
@@ -623,7 +646,7 @@
     {/if}
   </header>
 
-  <main>
+  <main inert={behindPanel}>
     <Stage
       {call}
       {media}
@@ -640,14 +663,15 @@
   </main>
 
   {#if panel}
-    <aside class="card" aria-label={i18n.m[panel]}>
+    <aside bind:this={side} class="card" aria-label={i18n.m[panel]}>
       <div class="panel-title">
         <h2>{i18n.m[panel]}</h2>
         <button
           class="icon-button"
           aria-label={i18n.m.close}
           data-tip={i18n.m.close}
-          onclick={() => (panel = null)}
+          bind:this={closeButton}
+          onclick={closePanel}
         >
           <X />
         </button>
@@ -658,7 +682,7 @@
     </aside>
   {/if}
 
-  <footer>
+  <footer inert={behindPanel}>
     <div class="side">
       <Menu
         label="{nativeName(settings.lang!)}, {i18n.m.languageAndSound}"
@@ -825,7 +849,8 @@
         data-tip={i18n.m.people}
         data-keys="{cap('Alt')} P"
         aria-keyshortcuts="Alt+P"
-        onclick={() => open('people')}
+        bind:this={panelButtons.people}
+        onclick={(event) => open('people', event.detail === 0)}
       >
         <Users /><span class="count">{call.people.length}</span>
       </button>
@@ -836,7 +861,8 @@
         data-tip={i18n.m.chat}
         data-keys="{cap('Alt')} C"
         aria-keyshortcuts="Alt+C"
-        onclick={() => open('chat')}
+        bind:this={panelButtons.chat}
+        onclick={(event) => open('chat', event.detail === 0)}
       >
         <MessageSquare />{#if unread}<span class="count new">{unread}</span>{/if}
       </button>
@@ -846,7 +872,8 @@
           aria-pressed={panel === 'transcript'}
           aria-label={i18n.m.transcript}
           data-tip={i18n.m.transcript}
-          onclick={() => open('transcript')}
+          bind:this={panelButtons.transcript}
+          onclick={(event) => open('transcript', event.detail === 0)}
         >
           <ScrollText />
         </button>
