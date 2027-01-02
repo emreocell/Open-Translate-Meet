@@ -122,6 +122,10 @@ Allow your site on the server first, with `OTM_EMBED_ORIGINS`. See [Embedding](d
 | **Privacy** | Waiting room, passwords and a lock. The server never writes chat, files or transcripts to its disk. |
 | **To keep** | Hosts record the meeting to their own computer, and everybody sees that while it runs. |
 
+<img src="docs/images/backgrounds.webp" alt="Four people in a meeting: Maya in front of city lights, Kenji in front of northern lights, Lucía in a studio and Deniz with a blurred kitchen. The chat holds a picture and a PDF" width="100%">
+
+**Show yourself, not your room.** Blur what is behind you, or choose a still, an animated scene or your own picture. Drop pictures and documents into the chat.
+
 <img src="docs/images/host.webp" alt="A host puts Lucía in front for everyone and opens the menu with mute, camera off and remove" width="100%">
 
 **Hosts keep order.** They mute somebody, turn off a camera or a shared screen, put one picture in front for everyone, decide what guests may use, remove and block people, and name co-hosts. Nobody can turn on somebody else's microphone or camera, only ask for it.
