@@ -1,7 +1,14 @@
 <script lang="ts" module>
+  // Reactions are part of More on a phone but hidden on larger screens.
+  function menuItems(panel: HTMLElement) {
+    return [...panel.querySelectorAll<HTMLElement>('[role^="menuitem"]')].filter(
+      (item) => item.getClientRects().length > 0,
+    )
+  }
+
   /** Arrow keys, Home and End move between the items of a menu. */
   export function menuKeys(event: KeyboardEvent & { currentTarget: HTMLElement }) {
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+    const items = menuItems(event.currentTarget)
     const at = items.indexOf(document.activeElement as HTMLElement)
     const next = {
       ArrowDown: at + 1,
@@ -16,7 +23,7 @@
 </script>
 
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { tick, type Snippet } from 'svelte'
 
   let {
     label,
@@ -45,11 +52,15 @@
   const id = $props.id()
   let panel: HTMLElement
   let open = $state(false)
+  let keyboard = false
   const close = () => panel.hidePopover()
 
-  function toggled(event: ToggleEvent) {
+  async function toggled(event: ToggleEvent) {
     open = event.newState === 'open'
-    if (open && menu) panel.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
+    if (!open || !menu || !keyboard) return
+    // The menu items only exist after the open state renders.
+    await tick()
+    if (open) menuItems(panel)[0]?.focus()
   }
 </script>
 
@@ -62,6 +73,7 @@
   aria-expanded={open}
   aria-pressed={pressed}
   popovertarget="{id}-menu"
+  onclick={(event) => (keyboard = event.detail === 0)}
   style:anchor-name="--{id}"
 >
   {@render trigger()}
