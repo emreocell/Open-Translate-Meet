@@ -95,6 +95,7 @@ export default {
   micLevel: '麦克风音量',
   sounds: '有人加入、离开或发消息时播放提示音',
   miniAuto: '切换标签页时打开小窗口',
+  miniHint: '在 https 下，会议使用麦克风或摄像头时会打开。浏览器第一次可能会询问。',
 
   meeting: '会议',
   participants: '参会者',

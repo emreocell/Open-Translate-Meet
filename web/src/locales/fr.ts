@@ -97,6 +97,8 @@ export default {
   micLevel: 'Niveau du micro',
   sounds: 'Sons à l’arrivée, au départ et aux messages',
   miniAuto: 'Ouvrir une mini-fenêtre quand je change d’onglet',
+  miniHint:
+    'S’ouvre en https tant que la réunion utilise votre micro ou votre caméra. Le navigateur peut demander la première fois.',
 
   meeting: 'Réunion',
   participants: 'Participants',

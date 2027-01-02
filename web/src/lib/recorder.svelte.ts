@@ -1,5 +1,5 @@
 import type { Call } from './call.svelte'
-import { hueOf, initials } from './faces'
+import { paintFace } from './faces'
 import { loses, sheet, type Box } from './layout'
 import type { Media } from './media.svelte'
 import type { PeerId, Person, Track } from './protocol'
@@ -270,15 +270,7 @@ export class Recorder {
       const [w, h] = [video.videoWidth * scale, video.videoHeight * scale]
       paint.drawImage(video, x + (width - w) / 2, y + (height - h) / 2, w, h)
     } else {
-      const radius = Math.min(width, height) * 0.2
-      const hue = hueOf(person.id)
-      paint.fillStyle = `oklch(0.8 0.09 ${hue})`
-      paint.beginPath()
-      paint.arc(x + width / 2, y + height / 2, radius, 0, Math.PI * 2)
-      paint.fill()
-      paint.fillStyle = `oklch(0.27 0.06 ${hue})`
-      this.#type(paint, radius * 0.8, 640, 'center')
-      paint.fillText(initials(name), x + width / 2, y + height / 2)
+      paintFace(paint, person, x + width / 2, y + height / 2, Math.min(width, height) * 0.2)
     }
     const small = width < 320
     this.#type(paint, small ? 14 : 18, 500, 'start')

@@ -2,7 +2,7 @@
   import type { Call } from '../lib/call.svelte'
   import { i18n } from '../lib/i18n.svelte'
   import type { Media } from '../lib/media.svelte'
-  import { canFloat } from '../lib/mini'
+  import { canFloat, canFloatVideo } from '../lib/mini'
   import { settings } from '../lib/settings.svelte'
   import Dialog from './Dialog.svelte'
   import Select from './Select.svelte'
@@ -96,9 +96,9 @@
     {i18n.m.sounds}
     <input type="checkbox" role="switch" bind:checked={settings.sounds} />
   </label>
-  {#if canFloat}
+  {#if canFloat || canFloatVideo}
     <label class="switch">
-      {i18n.m.miniAuto}
+      <span>{i18n.m.miniAuto}<small>{i18n.m.miniHint}</small></span>
       <input type="checkbox" role="switch" bind:checked={settings.mini} />
     </label>
   {/if}

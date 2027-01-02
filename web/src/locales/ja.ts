@@ -95,6 +95,8 @@ export default {
   micLevel: 'マイクの音量',
   sounds: '入退室やメッセージを音で通知',
   miniAuto: 'タブを切り替えたらミニウィンドウを開く',
+  miniHint:
+    'https で、会議がマイクかカメラを使っている間に開きます。初回はブラウザが確認することがあります。',
 
   meeting: '会議',
   participants: '参加者',

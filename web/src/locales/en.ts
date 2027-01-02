@@ -100,6 +100,8 @@ export default {
   micLevel: 'Microphone level',
   sounds: 'Play sounds when people come, go or write',
   miniAuto: 'Open a mini window when I switch tabs',
+  miniHint:
+    'Opens while the meeting uses your microphone or camera, over https. Your browser may ask the first time.',
 
   // Meeting
   meeting: 'Meeting',

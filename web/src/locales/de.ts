@@ -97,6 +97,8 @@ export default {
   micLevel: 'Mikrofonpegel',
   sounds: 'Töne, wenn jemand kommt, geht oder schreibt',
   miniAuto: 'Beim Tabwechsel ein Mini-Fenster öffnen',
+  miniHint:
+    'Öffnet sich über https, solange das Meeting Mikrofon oder Kamera nutzt. Beim ersten Mal fragt der Browser eventuell nach.',
 
   meeting: 'Meeting',
   participants: 'Teilnehmende',
