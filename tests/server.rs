@@ -2698,6 +2698,30 @@ async fn a_page_that_closes_holds_its_seat_for_a_short_while() {
 }
 
 #[tokio::test]
+async fn only_pages_that_exist_are_found() {
+    let server = Server::start(&[]).await;
+    let page = async |path: &str| {
+        let page = http().get(server.url(path)).send().await.unwrap();
+        let hidden = page.headers().get("x-robots-tag").cloned();
+        let hidden = hidden.is_some_and(|v| v == "noindex");
+        let status = page.status().as_u16();
+        let html = page.text().await.unwrap().contains("<html");
+        (status, html, hidden)
+    };
+    assert_eq!(page("/").await, (200, true, false));
+    assert_eq!(page("/?lang=tr").await, (200, true, false));
+    assert_eq!(page("/r/abc-defg-hij").await, (200, true, true));
+    assert_eq!(page("/r/ABC-defg-hij/?embed=1").await, (200, true, true));
+    assert_eq!(page("/favicon.svg").await, (200, false, false));
+    // People who mistyped an address still get a page that says so.
+    for missing in ["/r/", "/r/abc", "/r/abc-defg-hij/more", "/wp-login.php"] {
+        let (status, html, _) = page(missing).await;
+        assert_eq!((status, html), (404, true), "{missing}");
+    }
+    assert_eq!(page("/assets/gone.js").await, (404, false, false));
+}
+
+#[tokio::test]
 async fn rooms_for_later_are_made_with_a_key() {
     let create = async |server: &Server, options: Value, key: Option<&str>| {
         let mut request = http().post(server.url("/api/rooms")).json(&options);

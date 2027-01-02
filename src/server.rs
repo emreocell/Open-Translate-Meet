@@ -128,6 +128,7 @@ impl App {
 
 async fn assets(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
+    let mut status = StatusCode::OK;
     let (file, path) = match Assets::get(path) {
         Some(file) if !path.is_empty() => (file, path),
         // A missing script must be a 404. Anything else is a page of the app.
@@ -135,7 +136,12 @@ async fn assets(uri: Uri) -> Response {
             return StatusCode::NOT_FOUND.into_response();
         }
         _ => match Assets::get("index.html") {
-            Some(file) => (file, "index.html"),
+            Some(file) => {
+                if !is_page(path) {
+                    status = StatusCode::NOT_FOUND;
+                }
+                (file, "index.html")
+            }
             None => {
                 return "Build the web app first: cd web && pnpm install && pnpm build"
                     .into_response();
@@ -152,7 +158,26 @@ async fn assets(uri: Uri) -> Response {
         (header::CONTENT_TYPE, mime.as_ref()),
         (header::CACHE_CONTROL, cache),
     ];
-    (headers, file.data).into_response()
+    let mut response = (status, headers, file.data).into_response();
+    // Meetings are for the people who got the link, not for search engines.
+    if uri.path().starts_with("/r/") {
+        let hidden = HeaderValue::from_static("noindex");
+        response.headers_mut().insert("x-robots-tag", hidden);
+    }
+    response
+}
+
+/// The start page and meetings. For everything else the app shows that there is nothing.
+fn is_page(path: &str) -> bool {
+    let code = path.strip_prefix("r/").map(|code| {
+        let parts = code.strip_suffix('/').unwrap_or(code).split('-');
+        parts.map(|p| {
+            p.bytes()
+                .all(|b| b.is_ascii_alphabetic())
+                .then_some(p.len())
+        })
+    });
+    path.is_empty() || code.is_some_and(|code| code.eq([Some(3), Some(4), Some(3)]))
 }
 
 async fn config(State(app): State<App>) -> Json<serde_json::Value> {
