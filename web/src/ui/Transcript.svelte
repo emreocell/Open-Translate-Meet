@@ -4,7 +4,8 @@
   import type { Call } from '../lib/call.svelte'
   import { clock, i18n } from '../lib/i18n.svelte'
   import { settings } from '../lib/settings.svelte'
-  import { download, shown, toSrt, toText } from '../lib/transcript'
+  import { chatToText, download, fileName, shown, toSrt, toText } from '../lib/transcript'
+  import MailMe from './MailMe.svelte'
   import Menu from './Menu.svelte'
 
   let { call }: { call: Call } = $props()
@@ -18,9 +19,7 @@
   const id = $props.id()
   const reader = $derived(settings.lang ?? 'en')
   const lines = $derived(call.lines.filter((l) => l.text.trim() || l.translations[reader]?.trim()))
-  const file = $derived(
-    `${call.room?.name || call.room?.id || 'meeting'}-${new Date().toISOString().slice(0, 10)}`,
-  )
+  const file = $derived(fileName(call.room))
 
   $effect(() => {
     void call.lines.at(-1)?.text
@@ -93,6 +92,17 @@
           {i18n.m.notesAsMarkdown}
         </button>
       {/if}
+      {#if call.chat.length}
+        <button
+          role="menuitem"
+          onclick={() => {
+            download(`${file}-chat.txt`, chatToText(call.chat, reader))
+            close()
+          }}
+        >
+          {i18n.m.saveChat}
+        </button>
+      {/if}
     {/snippet}
   </Menu>
 </div>
@@ -139,8 +149,12 @@
     {/each}
   </div>
 {:else}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="lines"
+    role="region"
+    aria-label={i18n.m.transcript}
+    tabindex="0"
     bind:this={list}
     onscroll={(e) => {
       const { scrollHeight, scrollTop, clientHeight } = e.currentTarget
@@ -162,8 +176,13 @@
     {/each}
   </div>
 {/if}
+{#if call.features.mail}<div class="mail"><MailMe {call} /></div>{/if}
 
 <style>
+  .mail {
+    flex: none;
+    padding: 0.5rem 1rem 1rem;
+  }
   .tools {
     display: flex;
     justify-content: space-between;
@@ -195,7 +214,7 @@
     gap: 0.5rem;
     line-height: 1.55;
   }
-  .notes:focus-visible {
+  :is(.lines, .notes):focus-visible {
     outline-offset: -2px;
   }
   /* In a column that scrolls, rows would be squeezed instead. */

@@ -70,6 +70,8 @@ export default defineConfig({
         OTM_SPEECH: 'bridge',
         OTM_SPEECH_URL: `ws://127.0.0.1:${port + 1}`,
         OTM_TEXT_URL: `http://127.0.0.1:${port + 2}`,
+        OTM_SMTP_URL: `smtp://127.0.0.1:${port + 4}`,
+        OTM_MAIL_FROM: 'meet@example.com',
       },
       url: `http://localhost:${port}/health`,
       reuseExistingServer: false,

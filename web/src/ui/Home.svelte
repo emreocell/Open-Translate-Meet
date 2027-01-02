@@ -12,6 +12,7 @@
   import { flagOf } from '../lib/flags'
   import { entries } from '../lib/glossary'
   import { i18n } from '../lib/i18n.svelte'
+  import { recordings } from '../lib/recordings.svelte'
   import { route } from '../lib/route.svelte'
   import { forgetRoom, ownRooms, rememberRoom } from '../lib/settings.svelte'
   import Backdrop from './Backdrop.svelte'
@@ -19,6 +20,7 @@
   import GlossaryDialog from './GlossaryDialog.svelte'
   import Menu from './Menu.svelte'
   import Password from './Password.svelte'
+  import Recordings from './Recordings.svelte'
   import TopBar from './TopBar.svelte'
 
   let { config }: { config: ServerConfig } = $props()
@@ -198,6 +200,8 @@
         </form>
       </div>
 
+      {#if recordings.left.length}<div class="card left"><Recordings left /></div>{/if}
+
       {#if ownRooms.length || config.booking}
         <div class="more">
           {#if config.booking}
@@ -351,6 +355,9 @@
   }
   .spoken img + img {
     margin-inline-start: -0.4375rem;
+  }
+  .card.left {
+    padding: 0.25rem;
   }
   .card {
     display: grid;

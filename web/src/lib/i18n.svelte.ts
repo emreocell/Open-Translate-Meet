@@ -36,5 +36,14 @@ export function startUiLanguage() {
   return setUiLanguage(found ?? 'en', false).catch(() => {})
 }
 
+/** Like "2 January, 14:05" */
+export const day = (at: number) =>
+  new Intl.DateTimeFormat(i18n.lang, {
+    day: 'numeric',
+    month: 'long',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(at)
+
 export const clock = (at: number) =>
   new Intl.DateTimeFormat(i18n.lang, { hour: '2-digit', minute: '2-digit' }).format(at)

@@ -7,10 +7,10 @@ import { reachable } from './ice'
 import { pickLanguage, sameLanguage } from './languages'
 import { fitGrid, loses, pageSize, qualityFor, sheet } from './layout'
 import { follow, frame, NOBODY, type Floor } from './mini'
-import type { Line, Person } from './protocol'
+import type { Chat, Line, Person } from './protocol'
 import { THEMES, themeFrom } from './themes'
 import { place } from './tip'
-import { ending, shown, toSrt } from './transcript'
+import { chatToText, ending, fileName, shown, toSrt } from './transcript'
 
 const line = (over: Partial<Line>): Line => ({
   id: 1,
@@ -195,6 +195,24 @@ describe('transcript', () => {
     const srt = toSrt([line({}), line({ id: 2, at: 1_061_200, until: 1_061_300 })], 'tr')
     expect(srt).toContain('1\n00:00:00,000 --> 00:00:02,500\nAda: Günaydın')
     expect(srt).toContain('2\n00:01:01,200 --> 00:01:02,200')
+  })
+
+  it('keeps the chat in the language of the reader, with the names of files', () => {
+    const at = new Date(2027, 0, 2, 9, 5, 7).getTime()
+    const hello = { id: 1, from: 1, name: 'Ada', at, text: 'Hello', lang: 'en' }
+    const file = { id: 'x', name: 'plan.pdf', mime: 'application/pdf', size: 1 }
+    const chat: Chat[] = [
+      { ...hello, translations: { tr: 'Merhaba' } },
+      { ...hello, text: '', translations: {}, file },
+    ]
+    expect(chatToText(chat, 'tr')).toBe(
+      '[09:05:07] Ada: Merhaba\n           (Hello)\n[09:05:07] Ada: [plan.pdf]',
+    )
+  })
+
+  it('names files so that every system takes them', () => {
+    expect(fileName({ id: 'abc', name: 'Q3/Q4: plan?' })).toMatch(/^Q3 Q4 plan-\d{4}-\d\d-\d\d$/)
+    expect(fileName({ id: 'abc', name: '' })).toMatch(/^abc-/)
   })
 })
 

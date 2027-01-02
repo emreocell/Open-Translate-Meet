@@ -99,7 +99,11 @@ export async function prepare(file: File, max: number): Promise<{ name: string; 
 /** Like "1.2 MB", the way the language writes it. */
 export function sizeText(bytes: number, lang: string): string {
   const [amount, unit] =
-    bytes < 1 << 20 ? [Math.max(1, bytes / 1024), 'kilobyte'] : [bytes / (1 << 20), 'megabyte']
+    bytes < 1 << 20
+      ? [Math.max(1, bytes / 1024), 'kilobyte']
+      : bytes < 1 << 30
+        ? [bytes / (1 << 20), 'megabyte']
+        : [bytes / (1 << 30), 'gigabyte']
   const maximumFractionDigits = amount < 10 ? 1 : 0
   return new Intl.NumberFormat(lang, { style: 'unit', unit, maximumFractionDigits }).format(amount)
 }

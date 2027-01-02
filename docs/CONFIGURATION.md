@@ -111,4 +111,4 @@ Behind a web server of your own, it has to let [requests of 10 MB](DEPLOYMENT.md
 
 `data/rooms.json` holds each room's name, settings, names and terms, and hashed keys, so links survive a restart. Chat, its files, captions and transcripts live in memory. They are gone a minute after the last person left, or when the server stops. So are mail addresses, which are forgotten once their mail has left. Audio and video are never written anywhere.
 
-A recording is made by the browser of the host who starts it and stays on that computer. While it runs, it is kept in the storage that the browser gives this site, so that a crash does not lose it. What was not saved is offered again on the next visit and deleted after seven days.
+A recording is made by the browser of the host who starts it and stays on that computer. While it runs, it is kept in the storage that the browser gives this site, so that a crash does not lose it. What was not saved is offered again on the next visit. A visit after seven days deletes it.

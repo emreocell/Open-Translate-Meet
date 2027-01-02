@@ -3,8 +3,9 @@ import { paintFace } from './faces'
 import { loses, sheet, type Box } from './layout'
 import type { Media } from './media.svelte'
 import type { PeerId, Person, Track } from './protocol'
+import { recordings, space, type Recording, type Tape } from './recordings.svelte'
 import { settings } from './settings.svelte'
-import { download, ending, shown } from './transcript'
+import { ending, fileName, shown } from './transcript'
 import { volumeOf } from './volume'
 
 const WIDTH = 1280
@@ -22,8 +23,34 @@ const FORMATS = [
   'video/webm',
 ]
 
+const mimeType =
+  typeof MediaRecorder === 'undefined'
+    ? undefined
+    : FORMATS.find((f) => MediaRecorder.isTypeSupported(f))
+
 export const canRecord =
   typeof MediaRecorder !== 'undefined' && 'captureStream' in HTMLCanvasElement.prototype
+
+const VIDEO = 3_000_000
+const AUDIO = 128_000
+/** How much a minute takes. Saving makes a second copy. */
+const MINUTE = ((VIDEO + AUDIO) / 8) * 60 * 2
+/** So long a recording waits for the pictures of the others. */
+const PICTURES = 2000
+
+/** Asks where the file goes, where browsers can do that. Nothing when somebody changed their mind. */
+async function pick(name: string, type: string): Promise<FileSystemFileHandle | 'nowhere' | null> {
+  const ask = (window as { showSaveFilePicker?: (o: object) => Promise<FileSystemFileHandle> })
+    .showSaveFilePicker
+  if (!ask) return 'nowhere'
+  const accept = { [type]: [`.${type.split('/')[1]}`] }
+  try {
+    return await ask({ suggestedName: name, startIn: 'videos', types: [{ accept }] })
+  } catch (error) {
+    // Inside other pages it is not allowed, and a download works as well.
+    return (error as Error).name === 'AbortError' ? null : 'nowhere'
+  }
+}
 
 interface Shot {
   key: string
@@ -39,6 +66,10 @@ interface Shot {
 export class Recorder {
   /** When it started, or null */
   since = $state<number | null>(null)
+  /** How many bytes it has so far */
+  size = $state(0)
+  /** Only the memory holds it, because the browser has no storage for it. */
+  inMemory = $state(false)
 
   #call: Call
   #media: Media
@@ -55,14 +86,55 @@ export class Recorder {
   #caption = { id: 0, text: '', at: 0 }
   #own: { track: MediaStreamTrack; stream: MediaStream } | null = null
   #ticks = 0
+  /** The start that is under way, so that it ends when somebody stops it */
+  #starting: object | null = null
+  #saved: (recording: Recording, full: boolean) => void
 
-  constructor(call: Call, media: Media) {
+  /** `saved` hears when a file is ready, or could not be saved. */
+  constructor(call: Call, media: Media, saved: (recording: Recording, full: boolean) => void) {
     this.#call = call
     this.#media = media
+    this.#saved = saved
   }
 
-  start() {
-    if (this.#recorder) return
+  /** Returns how many minutes fit, if that is known, or nothing when it did not start. */
+  async start(): Promise<{ minutes: number | null } | null> {
+    if (this.#recorder || this.#starting) return null
+    const starting = (this.#starting = {})
+    const type = (mimeType ?? 'video/webm').split(';')[0]!
+    const name = `${fileName(this.#call.room)}.${type.split('/')[1]}`
+    const target = await pick(name, type)
+    if (!target || this.#starting !== starting) {
+      this.#starting = null
+      return null
+    }
+    let full = false
+    const { tape, onDisk, recording } = await recordings.begin(name, type, () => {
+      full = true
+      this.stop()
+    })
+    try {
+      const minutes = onDisk ? ((await space()) ?? Infinity) / MINUTE : Infinity
+      const done = async () => {
+        await recordings.finish(recording, tape, target === 'nowhere' ? null : target)
+        if (recording.size) this.#saved(recording, full)
+      }
+      if (this.#starting !== starting || !(await this.#run(starting, tape, recording, done))) {
+        await tape.close()
+        await recordings.remove(recording)
+        return null
+      }
+      this.inMemory = !onDisk
+      return { minutes: Number.isFinite(minutes) ? Math.floor(minutes) : null }
+    } catch (error) {
+      this.stop()
+      await tape.close()
+      await recordings.remove(recording)
+      throw error
+    }
+  }
+
+  async #run(starting: object, tape: Tape, recording: Recording, done: () => void) {
     const canvas = Object.assign(document.createElement('canvas'), {
       width: WIDTH,
       height: HEIGHT,
@@ -76,48 +148,65 @@ export class Recorder {
     this.#limit.ratio.value = 12
     this.#limit.connect(this.#mix)
     void this.#audio.resume()
-    const mimeType = FORMATS.find((f) => MediaRecorder.isTypeSupported(f))
-    const tracks = [...canvas.captureStream(25).getTracks(), ...this.#mix.stream.getTracks()]
-    const recorder = new MediaRecorder(new MediaStream(tracks), {
-      ...(mimeType && { mimeType }),
-      videoBitsPerSecond: 3_000_000,
-      audioBitsPerSecond: 128_000,
-    })
-    const room = this.#call.room
-    const day = new Date().toISOString().slice(0, 10)
-    const parts: Blob[] = []
-    recorder.ondataavailable = ({ data }) => {
-      if (data.size) parts.push(data)
-    }
-    recorder.onstop = () => {
-      tracks.forEach((t) => t.stop())
-      if (this.#recorder === recorder) this.#release()
-      if (!parts.length) return
-      const type = (recorder.mimeType || 'video/webm').split(';')[0]!
-      const name = `${room?.name || room?.id || 'meeting'}-${day}.${type.split('/')[1]}`
-      download(name, new Blob(parts, { type }))
-    }
-    recorder.onerror = () => this.stop()
-    this.#recorder = recorder
+    this.size = 0
     this.#sync()
     this.#draw(paint)
-    // In pieces, so that a long meeting does not wait in the encoder.
-    recorder.start(4000)
     this.#worker = new Worker(new URL('./tick.worker.ts', import.meta.url), { type: 'module' })
     this.#worker.onmessage = () => {
       if (++this.#ticks % 10 === 0) this.#sync()
       this.#draw(paint)
     }
-    this.since = Date.now()
     this.#call.setRecording(true)
+    // It would begin with initials instead of people, and a busy computer can show those for long.
+    const late = Date.now() + PICTURES
+    while (Date.now() < late && this.#starting === starting && !this.#pictured()) {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    if (this.#starting !== starting) return false
+    this.#draw(paint)
+    // Only now, because the first picture of a file is the one that the canvas showed here.
+    const tracks = [...canvas.captureStream(25).getTracks(), ...this.#mix.stream.getTracks()]
+    const options = {
+      ...(mimeType && { mimeType }),
+      videoBitsPerSecond: VIDEO,
+      audioBitsPerSecond: AUDIO,
+      // Chrome hands over nothing until the next whole picture, which may take a long time.
+      videoKeyFrameIntervalDuration: 2000,
+    }
+    const recorder = new MediaRecorder(new MediaStream(tracks), options)
+    recorder.ondataavailable = ({ data }) => {
+      if (!data.size) return
+      tape.write(data)
+      recording.size += data.size
+      this.size = recording.size
+    }
+    recorder.onstop = () => {
+      tracks.forEach((t) => t.stop())
+      if (this.#recorder === recorder) this.#release()
+      done()
+    }
+    recorder.onerror = () => this.stop()
+    this.#recorder = recorder
+    // In short pieces, because what is not on the disk yet is lost in a crash.
+    recorder.start(1000)
+    this.#starting = null
+    this.since = Date.now()
+    return true
+  }
+
+  /** Whether everybody with a camera can be seen */
+  #pictured() {
+    const { screen, faces } = this.#shots()
+    return [screen, ...faces].every((shot) => !shot?.stream || this.#video(shot))
   }
 
   /** Ends the recording and saves the file. */
   stop() {
+    this.#starting = null
     const recorder = this.#recorder
-    if (!recorder) return
+    if (!recorder && !this.#audio) return
     this.#release()
-    if (recorder.state !== 'inactive') recorder.stop()
+    if (recorder && recorder.state !== 'inactive') recorder.stop()
   }
 
   #release() {

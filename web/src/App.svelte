@@ -8,6 +8,7 @@
   import { pickLanguage } from './lib/languages'
   import { look } from './lib/look.svelte'
   import { Media } from './lib/media.svelte'
+  import { recordings } from './lib/recordings.svelte'
   import { route, shareAt, tellHost } from './lib/route.svelte'
   import { claim, hold, keep, tabName, take, type Kept, type Panel } from './lib/seat'
   import { device, hostKeyFor, settings } from './lib/settings.svelte'
@@ -45,6 +46,7 @@
     }
   }
   void load()
+  void recordings.find()
 
   const media = new Media()
   const call = new Call(media)
@@ -142,7 +144,11 @@
   }
 </script>
 
-<svelte:window onpagehide={hide} onpageshow={show} />
+<svelte:window
+  onpagehide={hide}
+  onpageshow={show}
+  onbeforeunload={(e) => recordings.busy && e.preventDefault()}
+/>
 <svelte:head><title>{titled(title, attention.waiting)}</title></svelte:head>
 <Tips />
 

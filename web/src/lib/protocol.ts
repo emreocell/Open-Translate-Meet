@@ -111,8 +111,18 @@ export interface Features {
   speech: boolean
   transcripts: boolean
   text: boolean
+  /** Whether this server can send mails */
+  mail: boolean
   /** The largest file somebody can send, in bytes. 0 when this server takes none */
   files: number
+}
+
+/** Whether this person gets the meeting by mail. Nobody else sees it */
+export interface MailState {
+  /** `code` while a code is on its way to the address */
+  state: 'off' | 'code' | 'on'
+  address: string | null
+  error: 'address' | 'busy' | 'full' | 'wrong' | 'expired' | null
 }
 
 export interface Knock {
@@ -137,6 +147,7 @@ export type ServerMessage =
       lines: Line[]
       chat: Chat[]
       features: Features
+      mail: MailState
       knocking: Knock[]
       blocked: Blocked[]
       /** Names and terms, one per line. Empty for guests */
@@ -165,6 +176,7 @@ export type ServerMessage =
   /** An AI got one picture. Everybody hears about it */
   | { type: 'looked'; agent: PeerId; by: string; id: PeerId; screen: boolean }
   | { type: 'notes'; text: string | null; error: string | null }
+  | ({ type: 'mail' } & MailState)
   /** Null when a host made all keys useless */
   | { type: 'agentKey'; key: string | null }
   | { type: 'pong' }
@@ -196,6 +208,10 @@ export type ClientMessage =
   | { type: 'hand'; up: boolean }
   | { type: 'rename'; name: string }
   | { type: 'notes' }
+  /** `zone` is how many minutes the clock here is ahead of UTC */
+  | { type: 'mailCode'; address: string; ui: string; zone: number }
+  | { type: 'mailProve'; code: string }
+  | { type: 'mailStop' }
   | { type: 'agentKey' }
   | { type: 'weak'; on: boolean }
   | { type: 'deleteChat'; id: number }

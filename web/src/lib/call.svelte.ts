@@ -15,6 +15,7 @@ import type {
   InterpreterState,
   Knock,
   Line,
+  MailState,
   PeerId,
   Person,
   Power,
@@ -78,6 +79,8 @@ interface Notes {
 }
 const noNotes = (): Notes => ({ busy: false, text: null, error: null, fresh: false })
 
+const noMail = (): MailState => ({ state: 'off', address: null, error: null })
+
 const MAX_LINES = 1000
 const MAX_CHAT = 500
 const SCREEN_BITRATE = 2_500_000
@@ -104,6 +107,7 @@ export class Call {
     speech: false,
     transcripts: false,
     text: false,
+    mail: false,
     files: 0,
   })
   knocking = $state<Knock[]>([])
@@ -114,6 +118,7 @@ export class Call {
   speaking = $state<PeerId[]>([])
   reactions = $state<Reaction[]>([])
   notes = $state<Notes>(noNotes())
+  mail = $state.raw<MailState>(noMail())
   agentKey = $state<string | null>(null)
   /** This page was loaded again in the middle of the meeting */
   returned = $state(false)
@@ -252,6 +257,7 @@ export class Call {
     this.lines = []
     this.chat = []
     this.notes = noNotes()
+    this.mail = noMail()
     this.agentKey = null
     this.knocking = []
     this.blocked = []
@@ -491,6 +497,7 @@ export class Call {
         this.notes.busy = false
         if (!this.isHost) this.agentKey = null
         this.features = message.features
+        this.mail = message.mail
         this.knocking = message.knocking
         this.blocked = message.blocked
         this.glossary = message.glossary
@@ -605,6 +612,11 @@ export class Call {
         }
         if (message.text) this.onevent({ kind: 'notes' })
         break
+      case 'mail': {
+        const { type: _, ...mail } = message
+        this.mail = mail
+        break
+      }
       case 'agentKey':
         this.agentKey = message.key
         break

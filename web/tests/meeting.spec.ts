@@ -1,6 +1,7 @@
-import { readFile } from 'node:fs/promises'
 import {
   choose,
+  contents,
+  examine,
   expect,
   phone,
   processesSound,
@@ -384,29 +385,21 @@ test('a recording holds picture and sound, and nobody misses that it runs', asyn
   expect(file.suggestedFilename()).toMatch(/\.(mp4|webm)$/)
   await expect(guest.locator('header .recording')).toHaveCount(0)
 
-  const data = (await readFile(await file.path())).toString('base64')
-  const found = await page.evaluate(async (data) => {
-    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
-    const video = document.createElement('video')
-    video.muted = true
-    video.src = URL.createObjectURL(new Blob([bytes]))
-    await new Promise((ok, no) => ((video.onloadeddata = ok), (video.onerror = no)))
-    video.currentTime = 3
-    await new Promise((ok) => (video.onseeked = ok))
-    const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 })
-    const paint = canvas.getContext('2d')!
-    paint.drawImage(video, 0, 0)
-    // The drawn cameras are colorful, the background is nearly black.
-    const vivid = [320, 960].map((x) => {
-      const [r, g, b] = paint.getImageData(x, 360, 1, 1).data
-      return Math.max(r!, g!, b!) - Math.min(r!, g!, b!)
-    })
-    const sound = await new AudioContext().decodeAudioData(bytes.buffer)
-    const loudest = sound.getChannelData(0).reduce((max, s) => Math.max(max, Math.abs(s)), 0)
-    return { width: video.videoWidth, vivid, loudest, length: sound.duration }
-  }, data)
+  const found = await examine(page, await contents(file))
   expect(found.width).toBe(1280)
-  expect(Math.min(...found.vivid)).toBeGreaterThan(40)
-  if (await processesSound(page)) expect(found.loudest).toBeGreaterThan(0.02)
+  // It says how long it is, and one can jump in it.
   expect(found.length).toBeGreaterThan(4)
+  expect(found.end).toBeCloseTo(found.length, 0)
+  expect(found.looks).toHaveLength(5)
+  // The drawn cameras are colorful, the background is nearly black. Both people are there from the
+  // very first picture, and not their initials.
+  for (const [moment, look] of found.looks.entries()) {
+    for (const { vivid } of look) expect(vivid, `moment ${moment}`).toBeGreaterThan(40)
+  }
+  // They move, too.
+  for (const side of [0, 1]) {
+    expect(new Set(found.looks.map((l) => String(l[side]!.color))).size).toBeGreaterThan(1)
+  }
+  if (await processesSound(page)) expect(found.loudest).toBeGreaterThan(0.02)
+  expect(found.heard).toBeGreaterThan(4)
 })

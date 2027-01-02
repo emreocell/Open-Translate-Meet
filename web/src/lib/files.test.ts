@@ -30,6 +30,7 @@ describe('what can be chosen', () => {
   it('has a size people can read', () => {
     expect(sizeText(10 * MB, 'en')).toBe('10 MB')
     expect(sizeText(1.25 * MB, 'de')).toBe('1,3 MB')
+    expect(sizeText(2560 * MB, 'en')).toBe('2.5 GB')
     expect(sizeText(3, 'en')).toBe('1 kB')
   })
 

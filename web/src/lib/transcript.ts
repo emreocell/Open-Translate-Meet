@@ -1,5 +1,5 @@
 import { sameLanguage } from './languages'
-import type { Line } from './protocol'
+import type { Chat, Line } from './protocol'
 
 export interface Shown {
   /** What the reader should see first */
@@ -32,13 +32,37 @@ function srtTime(ms: number): string {
   return `${two(Math.floor(s / 3600))}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)},${rest}`
 }
 
+const stamp = (at: number) => {
+  const time = new Date(at)
+  return `${two(time.getHours())}:${two(time.getMinutes())}:${two(time.getSeconds())}`
+}
+
+/** What files of this meeting are called, without the ending */
+export function fileName(room: { id: string; name: string } | null): string {
+  // Windows does not take these.
+  const name = (room?.name || room?.id || 'meeting').replace(/[\\/:*?"<>|\s]+/g, ' ').trim()
+  return `${name || 'meeting'}-${new Date().toISOString().slice(0, 10)}`
+}
+
+/** The chat, with the names of files that were sent in it */
+export function chatToText(chat: Chat[], reader: string): string {
+  return chat
+    .map((message) => {
+      const { text, original } = shown(message, reader)
+      const words = [text, message.file && `[${message.file.name}]`].filter(Boolean).join(' ')
+      const more = original ? `\n           (${original})` : ''
+      return `[${stamp(message.at)}] ${message.name}: ${words}${more}`
+    })
+    .join('\n')
+}
+
 export function toText(lines: Line[], reader: string): string {
   return lines
     .map((line) => {
       const { text, original } = shown(line, reader)
-      const time = new Date(line.at)
-      const stamp = `${two(time.getHours())}:${two(time.getMinutes())}:${two(time.getSeconds())}`
-      return `[${stamp}] ${line.name}: ${text}` + (original ? `\n           (${original})` : '')
+      return (
+        `[${stamp(line.at)}] ${line.name}: ${text}` + (original ? `\n           (${original})` : '')
+      )
     })
     .join('\n')
 }

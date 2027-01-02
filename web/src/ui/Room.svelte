@@ -35,7 +35,8 @@
   import { covered } from '../lib/attention'
   import type { Call, CallEvent } from '../lib/call.svelte'
   import { EMOJI } from '../lib/emoji'
-  import { i18n } from '../lib/i18n.svelte'
+  import { sizeText } from '../lib/files'
+  import { day, i18n } from '../lib/i18n.svelte'
   import { actionFor, cap, focusOf } from '../lib/keys'
   import { nativeName } from '../lib/languages'
   import type { Media } from '../lib/media.svelte'
@@ -44,6 +45,7 @@
   import { Notices } from '../lib/notices.svelte'
   import { page } from '../lib/page.svelte'
   import { canRecord, Recorder } from '../lib/recorder.svelte'
+  import { recordings, type Recording } from '../lib/recordings.svelte'
   import { roomLink, route } from '../lib/route.svelte'
   import type { Panel } from '../lib/seat'
   import { settings } from '../lib/settings.svelte'
@@ -82,6 +84,9 @@
     config,
     panel = $bindable(),
   }: { call: Call; media: Media; config: ServerConfig; panel: Panel | null } = $props()
+
+  /** So many bytes of a recording are a lot for the memory. */
+  const HEAVY = 500 << 20
 
   const notices = new Notices()
   // Whoever comes first sees the way in for the others, where it does not cover the picture.
@@ -127,7 +132,7 @@
   const trouble = $derived([...call.interpreters.values()].some((i) => i.state === 'failed'))
   const sharing = $derived(call.people.some((p) => p.screen))
 
-  const recorder = untrack(() => new Recorder(call, media))
+  const recorder = untrack(() => new Recorder(call, media, kept))
   const recording = $derived(call.people.find((p) => p.recording))
   const taped = $derived.by(() => {
     if (!recorder.since) return ''
@@ -143,22 +148,55 @@
   })
   $effect(() => () => recorder.stop())
 
-  function record() {
-    if (recorder.since) {
-      recorder.stop()
-      notices.add(i18n.m.recordingSaved)
-    } else {
+  async function record() {
+    if (recorder.since) recorder.stop()
+    else {
       try {
-        recorder.start()
+        const started = await recorder.start()
+        if (!started) return
+        const { minutes } = started
         notices.add(i18n.m.recordingStarted)
-      } catch {
-        recorder.stop()
+        if (minutes !== null && minutes < 60) {
+          notices.add(i18n.m.recordingRoom(minutes), { sticky: true })
+        }
+      } catch (error) {
+        console.warn('Could not record', error)
         notices.add(i18n.m.somethingWrong)
         return
       }
     }
     chime('record')
   }
+
+  /** The recording is over, and its file is ready or could not be saved. */
+  function kept(recording: Recording, full: boolean) {
+    const { state, here, name } = recording
+    if (full) notices.add(i18n.m.recordingFull, { sticky: true })
+    if (state === 'failed') {
+      const action = { label: i18n.m.saveAgain, run: () => void recordings.save(recording) }
+      notices.add(i18n.m.recordingUnsaved, { sticky: true, action })
+    } else notices.add(here ? i18n.m.recordingSaved : i18n.m.recordingKept(name))
+  }
+
+  // In memory it gets heavy, so the advice comes back while it grows.
+  const heavy = $derived(recorder.inMemory ? Math.floor(recorder.size / HEAVY) : -1)
+  $effect(() => {
+    if (recorder.since && heavy >= 0) {
+      untrack(() => notices.add(i18n.m.recordingMemory, { sticky: true }))
+    }
+  })
+
+  // After a crash or a reload this is where the host is again.
+  const offered = new Set<string>()
+  $effect(() => {
+    for (const recording of recordings.left) {
+      if (offered.has(recording.id)) continue
+      offered.add(recording.id)
+      const action = { label: i18n.m.save, run: () => void recordings.save(recording) }
+      const text = i18n.m.recordingLeft(day(recording.at))
+      untrack(() => notices.add(text, { sticky: true, action, later: i18n.m.notNow }))
+    }
+  })
 
   // A co-host may record until they are none any more.
   $effect(() => {
@@ -652,7 +690,6 @@
   onblur={() => talk.release()}
   onpointerdown={() => (pointed = true)}
   ononline={() => call.reconnectNow()}
-  onbeforeunload={(e) => recorder.since && e.preventDefault()}
 />
 
 {#each call.others as person (person.id)}
@@ -696,7 +733,10 @@
     {#if recording}
       <span class="recording" data-tip={i18n.m.recordingBy(recording.name)}>
         <i></i>{i18n.m.recording}
-        {#if taped}<time>{taped}</time>{:else}
+        {#if taped}
+          <time>{taped}</time>
+          <bdi class="size">{sizeText(recorder.size, i18n.lang)}</bdi>
+        {:else}
           <span class="sr-only">{i18n.m.recordingBy(recording.name)}</span>
         {/if}
       </span>
@@ -1020,7 +1060,7 @@
   <Shortcuts bind:open={showKeys} />
   <Dialog bind:open={showLook} title={i18n.m.look}><Look modes={false} /></Dialog>
   <ViewDialog bind:open={showView} bind:hidden={hideMe} two={call.others.length === 1} />
-  <LeaveDialog bind:open={ending} {call} />
+  <LeaveDialog bind:open={ending} {call} recording={!!recorder.since} />
   <PersonDialogs {call} />
 </div>
 
@@ -1101,8 +1141,11 @@
     border-radius: 50%;
     background: var(--danger-text);
   }
-  .recording time {
+  .recording :is(time, .size) {
     font-variant-numeric: tabular-nums;
+  }
+  .size {
+    font-weight: 400;
   }
   .interpreting {
     display: flex;
@@ -1329,6 +1372,9 @@
     }
   }
   @media (width < 53rem) {
+    .size {
+      display: none;
+    }
     aside {
       position: absolute;
       inset: 0;
