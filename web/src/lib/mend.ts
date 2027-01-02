@@ -426,6 +426,7 @@ async function mendWebm(file: Blob): Promise<Blob> {
       else if (![SEEK_HEAD, CUES, VOID].includes(part.id)) kept.push(whole)
       if (part.id === TRACKS) {
         for (const entry of elements(body)) {
+          if (entry.id !== 0xae) continue
           const fields = elements(entry.body)
           const value = (id: number) => number(fields.find((f) => f.id === id)?.body)
           if (value(0x83) === 1) videos.add(value(0xd7))
