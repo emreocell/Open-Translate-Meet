@@ -48,7 +48,7 @@
   .out {
     display: grid;
     gap: 0.5rem;
-    justify-self: end;
+    align-self: end;
     inline-size: min(17rem, 100%);
     padding: 0.625rem;
     border: 1px dashed var(--border-strong);
