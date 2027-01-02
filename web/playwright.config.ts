@@ -52,8 +52,6 @@ export default defineConfig({
             'media.navigator.permission.disabled': true,
             // Its pretended microphone beeps, and nobody wants to hear that from the speakers.
             'media.volume_scale': '0.0',
-            // Backgrounds need WebGL, also on a computer without a graphics card like the CI.
-            'webgl.force-enabled': true,
           },
         },
       },

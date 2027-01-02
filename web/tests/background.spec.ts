@@ -77,7 +77,14 @@ async function pick(page: Page, name: string) {
   await panel(page).getByText(name, { exact: true }).click()
 }
 
-test.beforeEach(({ page }) => page.addInitScript(watch))
+test.beforeEach(async ({ page, browserName }) => {
+  // The CI has no graphics card. Chrome draws without one, but Firefox does not.
+  if (process.env.CI && browserName === 'firefox') {
+    const draws = () => !!document.createElement('canvas').getContext('webgl2')
+    test.skip(!(await page.evaluate(draws)), 'Firefox has no WebGL here')
+  }
+  await page.addInitScript(watch)
+})
 
 test('the others see a background, and never the room before it', async ({ browser, page }) => {
   await page.addInitScript(remember, 'studio')
