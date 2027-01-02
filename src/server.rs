@@ -18,6 +18,7 @@ use tokio::time::{Instant, timeout};
 use tower_http::compression::CompressionLayer;
 
 use crate::config::Config;
+use crate::glossary::Glossary;
 use crate::hub::{Hub, Scope};
 use crate::limits::{Budget, Rate, RateLimit};
 use crate::room::protocol::{ClientMessage, LANGUAGES};
@@ -203,6 +204,8 @@ struct NewRoom {
     name: Option<String>,
     password: Option<String>,
     lobby: bool,
+    /// Names and terms, one per line
+    glossary: Option<String>,
     create_key: Option<String>,
 }
 
@@ -224,9 +227,13 @@ async fn create(
     if create_key.is_some() && !keyed {
         return refuse(StatusCode::FORBIDDEN, "createKey");
     }
+    let Some(glossary) = Glossary::from_api(new.glossary.as_deref()) else {
+        return refuse(StatusCode::BAD_REQUEST, "glossary");
+    };
     let (name, password) = (new.name.as_deref(), new.password.as_deref());
     // Strangers open a room right after they made it. With a key it can be for next week.
-    match app.hub.create(name, password, new.lobby, keyed) {
+    let created = app.hub.create(name, password, new.lobby, glossary, keyed);
+    match created {
         Some(created) => (StatusCode::CREATED, Json(created)).into_response(),
         None => refuse(StatusCode::SERVICE_UNAVAILABLE, "full"),
     }

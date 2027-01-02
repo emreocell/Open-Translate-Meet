@@ -22,6 +22,7 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::glossary::Glossary;
 use crate::hub::{Caller, GONE, Hub, Scope};
 use crate::room::Control;
 use crate::room::log::Record;
@@ -67,6 +68,9 @@ struct CreateMeeting {
     /// Let the host approve every guest
     #[serde(default)]
     lobby: bool,
+    /// Names and terms the interpreter should get right, one per line, at most 100. A name alone
+    /// stays as it is. `sprint = tr: koşu` says what it becomes in Turkish
+    glossary: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -254,7 +258,12 @@ impl Meetings {
         if scope(&parts)? != Scope::Everything {
             return Err("this key only opens one meeting, it cannot create new ones".into());
         }
-        let room = self.hub.create(new.name.as_deref(), None, new.lobby, true);
+        let glossary = Glossary::from_api(new.glossary.as_deref());
+        let glossary = glossary.ok_or(
+            "the glossary is too long: at most 100 lines, 200 characters in each and 4000 in all",
+        )?;
+        let name = new.name.as_deref();
+        let room = self.hub.create(name, None, new.lobby, glossary, true);
         let room = room.ok_or("the server holds too many rooms")?;
         Ok(Json(CreatedMeeting {
             guest_path: format!("/r/{}", room.id),

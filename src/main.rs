@@ -4,6 +4,7 @@ mod admin;
 mod audio;
 mod bot;
 mod config;
+mod glossary;
 mod hub;
 mod limits;
 mod mcp;
@@ -54,6 +55,7 @@ fn main() -> anyhow::Result<()> {
 async fn run(config: Config) -> anyhow::Result<()> {
     let config = admin::with_stored_keys(config)?;
     let ai = room::Ai::new(&config)?;
+    let glossary = glossary::Glossary::of_server(&config)?;
     anyhow::ensure!(
         !((config.tunneling() || config.tailscale) && config.https()),
         "a tunnel and Tailscale bring their own https address. \
@@ -91,7 +93,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
     if let Some(tailnet) = tailnet {
         tokio::spawn(tailnet.share(config.local_url(), address.clone()));
     }
-    let ctx = room::Context::new(net, ai, config.max_participants);
+    let ctx = room::Context::new(net, ai, config.max_participants, glossary);
     let hub =
         hub::Hub::new(ctx, config.clone(), address).context("could not open the data folder")?;
     let handle = axum_server::Handle::new();

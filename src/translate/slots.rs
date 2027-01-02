@@ -6,8 +6,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::{Notify, Semaphore};
+use tokio::sync::{Notify, Semaphore, watch};
 use tokio::time::Instant;
+
+use crate::glossary::{Glossary, Hints, Words};
 
 /// What interpreters, writers and voices need to know about the meeting they work for.
 pub struct Meeting {
@@ -15,6 +17,7 @@ pub struct Meeting {
     /// Texts that are written for it at the same time. The others wait, so that one meeting does not
     /// keep the text models from all others
     pub writing: Semaphore,
+    words: watch::Sender<Words>,
 }
 
 impl Default for Meeting {
@@ -22,6 +25,7 @@ impl Default for Meeting {
         Self {
             paid_only: AtomicBool::default(),
             writing: Semaphore::new(8),
+            words: watch::Sender::default(),
         }
     }
 }
@@ -35,6 +39,29 @@ impl Meeting {
     /// Returns whether this is news.
     pub fn set_paid_only(&self, on: bool) -> bool {
         self.paid_only.swap(on, Ordering::Relaxed) != on
+    }
+
+    /// What is known about words now. It tells when somebody changes the glossary
+    pub fn words(&self) -> watch::Receiver<Words> {
+        self.words.subscribe()
+    }
+
+    pub fn hints(&self, lang: &str) -> Hints {
+        self.words.borrow().hints(Some(lang))
+    }
+
+    /// Interpreters take it over with the next sentence.
+    pub fn set_glossary(&self, own: Glossary) {
+        self.words.send_modify(|words| words.own = own);
+    }
+
+    /// The list of the server and the names of people only matter to interpreters that start later.
+    /// Whoever comes or goes must not interrupt one.
+    pub fn set_quietly(&self, change: impl FnOnce(&mut Words)) {
+        self.words.send_if_modified(|words| {
+            change(words);
+            false
+        });
     }
 }
 

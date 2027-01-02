@@ -169,6 +169,19 @@ impl Room {
                 self.keeper.set_password(password.as_deref());
                 self.broadcast(&ServerMessage::Room(self.info()));
             }
+            ClientMessage::Glossary { text } => {
+                // The app says what is too much before it sends anything.
+                let glossary = Glossary::from(text);
+                if glossary != self.rules.glossary {
+                    self.meeting.set_glossary(glossary.clone());
+                    self.rules.glossary = glossary;
+                    self.keeper.save(&self.rules);
+                }
+                let text = self.rules.glossary.to_string();
+                for id in self.managers() {
+                    self.send(id, &ServerMessage::Glossary { text: text.clone() });
+                }
+            }
             _ => {}
         }
     }
@@ -377,6 +390,8 @@ impl Room {
             let (people, blocked) = (self.knocks(), self.blocked_list());
             self.send(target, &ServerMessage::Knocking { people });
             self.send(target, &ServerMessage::BlockedList { people: blocked });
+            let text = self.rules.glossary.to_string();
+            self.send(target, &ServerMessage::Glossary { text });
         }
         self.changed(target);
         if !on {
