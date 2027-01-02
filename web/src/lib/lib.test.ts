@@ -65,6 +65,32 @@ describe('themes', () => {
     }
   })
 
+  // Without WebGL this gradient is behind all the text. The drifting colors only pass by.
+  it('keep the softer text readable even on the brightest grain', () => {
+    const css = readFileSync(new URL('../ui/Backdrop.svelte', import.meta.url), 'utf8')
+    const grain = +css.match(/soft-light;\s+opacity: ([\d.]+)/)![1]!
+    const alpha = +css.match(/--text-soft: oklch\(1 0 0 \/ ([\d.]+)\)/)![1]!
+    /** The soft light of a white grain, as CSS Compositing defines it */
+    const lit = (v: number) =>
+      v + grain * ((v <= 0.25 ? ((16 * v - 12) * v + 4) * v : v ** 0.5) - v)
+    const hex = (values: number[]) =>
+      `#${values
+        .map((v) =>
+          Math.round(v * 255)
+            .toString(16)
+            .padStart(2, '0'),
+        )
+        .join('')}`
+    for (const [name, colors] of Object.entries(THEMES)) {
+      for (const color of colors.slice(0, 2)) {
+        const below = [1, 3, 5].map((i) => lit(parseInt(color.slice(i, i + 2), 16) / 255))
+        const text = below.map((v) => alpha + v * (1 - alpha))
+        const seen = (luminance(hex(text)) + 0.05) / (luminance(hex(below)) + 0.05)
+        expect(seen, `${name} ${color}`).toBeGreaterThan(4.5)
+      }
+    }
+  })
+
   it('ignore names that do not exist', () => {
     expect(themeFrom('ember')).toBe('ember')
     expect(themeFrom('constructor')).toBeNull()
