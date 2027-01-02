@@ -2723,7 +2723,7 @@ async fn only_pages_that_exist_are_found() {
 
 #[tokio::test]
 async fn pages_introduce_themselves_to_who_does_not_run_them() {
-    let server = Server::start(&["--trust-proxy"]).await;
+    let server = Server::start(&[("OTM_TRUST_PROXY", "true")]).await;
     let text = async |path: &str| {
         let request = http()
             .get(server.url(path))
