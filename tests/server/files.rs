@@ -459,11 +459,12 @@ async fn files_have_limits_and_give_back_what_they_took() {
     let mut ada = server.sit(&one.id, hello("Ada")).await;
     let mut eve = server.sit(&two.id, hello("Eve")).await;
 
-    let (status, answer) = server
-        .upload(&one.id, &ada.pass, "a.txt", text(10 * MB + 1))
-        .await;
-    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
-    assert_eq!(answer["error"], "tooLarge");
+    // The size alone is enough to refuse. Sending the file would only race with the answer.
+    let headers = format!("Content-Length: {}", 10 * MB + 1);
+    let mut stream = server.begin(&one.id, &ada.pass, &headers, b"").await;
+    let answer = answer_of(&mut stream).await;
+    assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+    assert!(answer.contains("tooLarge"), "{answer}");
     // Without a length the bytes are counted while they come.
     let headers = "Transfer-Encoding: chunked";
     let mut stream = server.begin(&one.id, &ada.pass, headers, b"").await;
