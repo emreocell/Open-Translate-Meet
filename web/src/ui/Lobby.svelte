@@ -8,7 +8,7 @@
     Video,
     VideoOff,
   } from '@lucide/svelte'
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { getRoom, type Preview, type ServerConfig } from '../lib/api'
   import type { Call } from '../lib/call.svelte'
   import { i18n } from '../lib/i18n.svelte'
@@ -42,13 +42,28 @@
   const host = $derived(hostKeyFor(room))
   const waiting = $derived(call.status === 'waiting')
   const joining = $derived(call.status === 'joining')
+  /** The server asked for a password, whatever this page knew before */
+  let refused = $state(false)
+  const needsPassword = $derived(refused || (!!preview?.needsPassword && !host))
   const passwordError = $derived(
     noPassword && !password
-      ? i18n.m.needPassword
+      ? refused
+        ? i18n.m.passwordNow
+        : i18n.m.needPassword
       : call.reason === 'password'
         ? i18n.m.wrongPassword
         : null,
   )
+
+  // A host can set a password while somebody is still on this page.
+  $effect(() => {
+    if (call.reason !== 'password') return
+    untrack(() => {
+      noPassword = !password
+      refused = true
+    })
+    void tick().then(() => document.getElementById('password')?.focus())
+  })
 
   async function load() {
     problem = null
@@ -82,11 +97,18 @@
     video.srcObject = new MediaStream([track])
   }
 
-  function join(event: SubmitEvent) {
+  async function join(event: SubmitEvent) {
     event.preventDefault()
     settings.name = settings.name.trim()
     noName = !settings.name
-    noPassword = !!preview?.needsPassword && !host && !password
+    if (!noName && needsPassword && !password) {
+      // It may be gone again by now.
+      const now = await getRoom(room).catch(() => preview)
+      if (call.status === 'joining' || call.status === 'waiting') return
+      preview = now
+      refused &&= !!now?.needsPassword
+    }
+    noPassword = needsPassword && !password
     if (noName || noPassword) {
       document.getElementById(noName ? 'name' : 'password')?.focus()
       return
@@ -256,7 +278,7 @@
               {/snippet}
             </Menu>
           {/if}
-          {#if preview.needsPassword && !host}
+          {#if needsPassword}
             <div class="field">
               <label for="password">{i18n.m.password}</label>
               <Password
