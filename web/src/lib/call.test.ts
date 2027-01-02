@@ -3,7 +3,7 @@ import { Call, type CallEvent } from './call.svelte'
 import type { Media } from './media.svelte'
 import type { Chat, Line, Person, RoomInfo } from './protocol'
 
-const may = { mic: true, camera: true, screen: true, chat: true }
+const may = { mic: true, camera: true, screen: true, chat: true, files: true }
 const person = (id: number, over: Partial<Person> = {}): Person => ({
   id,
   name: `Person ${id}`,
@@ -42,7 +42,7 @@ const chat = (id: number, from: number, at = id * 1000): Chat => ({
   lang: 'en',
   translations: {},
 })
-const features = { speech: true, transcripts: true, text: true }
+const features = { speech: true, transcripts: true, text: true, files: 0 }
 const info = { id: 'abc-defg-hij', name: 'One', spotlight: null, allowed: may } as RoomInfo
 
 class FakeSocket {

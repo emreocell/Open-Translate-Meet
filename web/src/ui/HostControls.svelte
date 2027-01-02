@@ -89,6 +89,21 @@
           />
         </label>
       {/each}
+      {#if call.features.files}
+        <label class="switch">
+          {i18n.m.files.power}
+          <input
+            type="checkbox"
+            role="switch"
+            checked={room?.allowed.files}
+            onchange={(e) =>
+              room &&
+              call.setRules({
+                allowed: { ...room.allowed, files: e.currentTarget.checked },
+              })}
+          />
+        </label>
+      {/if}
     </div>
 
     <div class="part">

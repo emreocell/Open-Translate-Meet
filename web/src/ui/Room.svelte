@@ -325,7 +325,8 @@
         if (panel === 'chat' && !page.hidden) break
         chime('chat')
         if (panel === 'chat') break
-        notices.add(`${event.chat.name}: ${event.chat.text.slice(0, 90)}`, {
+        const { text, file } = event.chat
+        notices.add(`${event.chat.name}: ${text.slice(0, 90) || file?.name}`, {
           tag: `chat:${event.chat.id}`,
           action: { label: m.open, run: () => panel !== 'chat' && open('chat') },
         })
