@@ -5,6 +5,7 @@
     MicOff,
     Settings,
     SlidersHorizontal,
+    Sparkles,
     Video,
     VideoOff,
   } from '@lucide/svelte'
@@ -17,6 +18,7 @@
   import { device, forgetRoom, hostKeyFor, rememberRoom, settings } from '../lib/settings.svelte'
   import Avatar from './Avatar.svelte'
   import Backdrop from './Backdrop.svelte'
+  import Backgrounds, { canPaint } from './Backgrounds.svelte'
   import DeviceDialog from './DeviceDialog.svelte'
   import FlipButton from './FlipButton.svelte'
   import LanguageSelect from './LanguageSelect.svelte'
@@ -156,6 +158,14 @@
               {#if media.cameraOn}<Video />{:else}<VideoOff />{/if}
             </button>
             <FlipButton {media} />
+            {#if canPaint()}
+              <Menu label={i18n.m.background} menu={false} class="round" beside="--picture">
+                {#snippet trigger()}<Sparkles />{/snippet}
+                {#snippet children()}
+                  <div class="backgrounds"><Backgrounds {media} /></div>
+                {/snippet}
+              </Menu>
+            {/if}
             <button
               type="button"
               class="round"
@@ -174,6 +184,13 @@
               <span class="error">{i18n.m.mediaProblems[media.micProblem]}</span>
             {:else if media.cameraProblem}
               <span class="error">{i18n.m.cameraProblems[media.cameraProblem]}</span>
+            {:else if media.backgroundProblem}
+              <span class="error">{i18n.m.backgroundProblems[media.backgroundProblem]}</span>
+              <button type="button" class="button small" onclick={() => media.showRoom()}>
+                {i18n.m.backgroundWithout}
+              </button>
+            {:else if media.preparing}
+              {i18n.m.backgroundStarting}
             {:else if !media.micOn}
               {i18n.m.micIsOff}
             {:else}
@@ -322,6 +339,7 @@
     padding: clamp(0.5rem, 2dvb, 1.5rem) clamp(0.75rem, 4vw, 2.5rem) clamp(0.625rem, 3dvb, 2rem);
   }
   .picture {
+    anchor-name: --picture;
     position: relative;
     display: grid;
     place-items: center;
@@ -358,6 +376,11 @@
   .controls :global(.round:not([aria-pressed='false'])) {
     background: oklch(0.2 0.014 262 / 0.72);
     backdrop-filter: blur(14px);
+  }
+  .backgrounds {
+    inline-size: 22rem;
+    max-inline-size: 100%;
+    padding: 0.625rem 0.75rem;
   }
   .level {
     display: flex;

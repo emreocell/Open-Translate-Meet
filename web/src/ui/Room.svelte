@@ -355,6 +355,15 @@
     known = { mic, camera }
   })
 
+  // The camera went off by itself, so somebody has to say so until it is settled.
+  $effect(() => {
+    if (!media.backgroundProblem) return
+    return during(i18n.m.backgroundProblems[media.backgroundProblem], {
+      label: i18n.m.backgroundWithout,
+      run: () => void media.showRoom(),
+    })
+  })
+
   // Talking without being heard is the most common accident in meetings.
   const mayTalk = $derived(call.self?.may.mic ?? false)
   const unheard = $derived(!media.micOn && !!media.mic && mayTalk && call.others.length > 0)

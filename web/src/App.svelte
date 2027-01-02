@@ -40,6 +40,7 @@
 
   const media = new Media()
   const call = new Call(media)
+  $effect(() => media.setTheme(look.theme))
   const inCall = $derived(call.status === 'live' || call.status === 'reconnecting')
   const over = $derived(
     call.status === 'over' && call.reason !== 'password' && call.reason !== 'invalid',

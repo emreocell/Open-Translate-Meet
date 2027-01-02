@@ -17,6 +17,7 @@
     "@axe-core/playwright": "^4.14.1",
     "@fontsource-variable/manrope": "5.3.2",
     "@lucide/svelte": "1.96.0",
+    "@mediapipe/selfie_segmentation": "0.1.1675465747",
     "@playwright/test": "1.66.1",
     "@sveltejs/ts-content-mapper": "^0.2.2",
     "@sveltejs/vite-plugin-svelte": "7.4.0",
