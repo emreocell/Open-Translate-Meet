@@ -8,6 +8,7 @@ mod hub;
 mod limits;
 mod mcp;
 mod net;
+mod page;
 mod pool;
 mod room;
 mod say;
