@@ -28,22 +28,26 @@
     VideoOff,
     X,
   } from '@lucide/svelte'
-  import { mount, unmount, untrack } from 'svelte'
+  import { mount, tick, unmount, untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import type { ServerConfig } from '../lib/api'
   import { attention } from '../lib/attention.svelte'
   import { covered } from '../lib/attention'
   import type { Call, CallEvent } from '../lib/call.svelte'
   import { EMOJI } from '../lib/emoji'
-  import { i18n } from '../lib/i18n.svelte'
+  import { sizeText } from '../lib/files'
+  import { day, i18n } from '../lib/i18n.svelte'
   import { actionFor, cap, focusOf } from '../lib/keys'
   import { nativeName } from '../lib/languages'
   import type { Media } from '../lib/media.svelte'
-  import { canFloat } from '../lib/mini'
+  import { canFloat, canFloatVideo } from '../lib/mini'
   import type { Power } from '../lib/protocol'
   import { Notices } from '../lib/notices.svelte'
   import { page } from '../lib/page.svelte'
   import { canRecord, Recorder } from '../lib/recorder.svelte'
+  import { recordings, type Recording } from '../lib/recordings.svelte'
   import { roomLink, route } from '../lib/route.svelte'
+  import type { Panel } from '../lib/seat'
   import { settings } from '../lib/settings.svelte'
   import { chime } from '../lib/sounds'
   import { same } from '../lib/stage'
@@ -55,6 +59,7 @@
   import Dialog from './Dialog.svelte'
   import LeaveDialog from './LeaveDialog.svelte'
   import PersonDialogs from './PersonDialogs.svelte'
+  import Picture from './Picture.svelte'
   import Emoji from './Emoji.svelte'
   import FlipButton from './FlipButton.svelte'
   import InviteDialog from './InviteDialog.svelte'
@@ -73,14 +78,25 @@
   import ViewDialog from './ViewDialog.svelte'
   import Wave from './Wave.svelte'
 
-  let { call, media, config }: { call: Call; media: Media; config: ServerConfig } = $props()
+  let {
+    call,
+    media,
+    config,
+    panel = $bindable(),
+  }: { call: Call; media: Media; config: ServerConfig; panel: Panel | null } = $props()
 
-  type Panel = 'people' | 'chat' | 'transcript'
+  /** So many bytes of a recording are a lot for the memory. */
+  const HEAVY = 500 << 20
 
   const notices = new Notices()
   // Whoever comes first sees the way in for the others, where it does not cover the picture.
-  const first = untrack(() => !call.others.length) && innerWidth >= 1000 && !route.now.embedded
-  let panel = $state<Panel | null>(first ? 'people' : null)
+  const returned = untrack(() => call.returned)
+  const first =
+    !returned && untrack(() => !call.others.length) && innerWidth >= 1000 && !route.now.embedded
+  // After a reload the one that was open before is open again.
+  if (!returned) panel = first ? 'people' : null
+  let side = $state<HTMLElement>()
+  const openers: Partial<Record<Panel, HTMLElement>> = {}
   /** The newest message this person has had in front of them */
   let seen = $state(untrack(() => call.chat.at(-1)?.id ?? 0))
   const unread = $derived(call.chat.filter((c) => c.id > seen && c.from !== call.me).length)
@@ -94,7 +110,15 @@
   let hideMe = $state(false)
   /** One picture fills the window */
   let full = $state(false)
+  /** As in the styles below: a panel covers the whole meeting then */
+  const narrow = new MediaQuery('width < 53rem')
+  const behind = $derived(!!panel && !full && narrow.current)
   let mini = $state.raw<Window | null>(null)
+  /** Where only a video can float */
+  let picture = $state<Picture>()
+  let pictured = $state(false)
+  const floats = canFloat || canFloatVideo
+  const floating = $derived(!!mini || pictured)
   let clockNow = $state(Date.now())
   /** The emoji someone points at, which then moves */
   let lively = $state('')
@@ -108,7 +132,7 @@
   const trouble = $derived([...call.interpreters.values()].some((i) => i.state === 'failed'))
   const sharing = $derived(call.people.some((p) => p.screen))
 
-  const recorder = untrack(() => new Recorder(call, media))
+  const recorder = untrack(() => new Recorder(call, media, kept))
   const recording = $derived(call.people.find((p) => p.recording))
   const taped = $derived.by(() => {
     if (!recorder.since) return ''
@@ -124,22 +148,55 @@
   })
   $effect(() => () => recorder.stop())
 
-  function record() {
-    if (recorder.since) {
-      recorder.stop()
-      notices.add(i18n.m.recordingSaved)
-    } else {
+  async function record() {
+    if (recorder.since) recorder.stop()
+    else {
       try {
-        recorder.start()
+        const started = await recorder.start()
+        if (!started) return
+        const { minutes } = started
         notices.add(i18n.m.recordingStarted)
-      } catch {
-        recorder.stop()
+        if (minutes !== null && minutes < 60) {
+          notices.add(i18n.m.recordingRoom(minutes), { sticky: true })
+        }
+      } catch (error) {
+        console.warn('Could not record', error)
         notices.add(i18n.m.somethingWrong)
         return
       }
     }
     chime('record')
   }
+
+  /** The recording is over, and its file is ready or could not be saved. */
+  function kept(recording: Recording, full: boolean) {
+    const { state, here, name } = recording
+    if (full) notices.add(i18n.m.recordingFull, { sticky: true })
+    if (state === 'failed') {
+      const action = { label: i18n.m.saveAgain, run: () => void recordings.save(recording) }
+      notices.add(i18n.m.recordingUnsaved, { sticky: true, action })
+    } else notices.add(here ? i18n.m.recordingSaved : i18n.m.recordingKept(name))
+  }
+
+  // In memory it gets heavy, so the advice comes back while it grows.
+  const heavy = $derived(recorder.inMemory ? Math.floor(recorder.size / HEAVY) : -1)
+  $effect(() => {
+    if (recorder.since && heavy >= 0) {
+      untrack(() => notices.add(i18n.m.recordingMemory, { sticky: true }))
+    }
+  })
+
+  // After a crash or a reload this is where the host is again.
+  const offered = new Set<string>()
+  $effect(() => {
+    for (const recording of recordings.left) {
+      if (offered.has(recording.id)) continue
+      offered.add(recording.id)
+      const action = { label: i18n.m.save, run: () => void recordings.save(recording) }
+      const text = i18n.m.recordingLeft(day(recording.at))
+      untrack(() => notices.add(text, { sticky: true, action, later: i18n.m.notNow }))
+    }
+  })
 
   // A co-host may record until they are none any more.
   $effect(() => {
@@ -187,12 +244,23 @@
   $effect(() => {
     if (!greeting || !call.others.length) return
     greeting = false
-    if (untrack(() => panel) === 'people') panel = null
+    untrack(() => panel === 'people' && shut())
   })
 
   function open(next: Panel) {
     greeting = false
-    panel = panel === next ? null : next
+    if (panel === next) return shut()
+    panel = next
+    // The panel itself, not its text field: the space bar keeps opening the microphone, and a phone
+    // keeps its keyboard down. The next Tab is in the panel either way.
+    void tick().then(() => side?.focus({ preventScroll: true }))
+  }
+
+  /** Whoever was in the panel goes back to the button that opens it. */
+  function shut() {
+    const opener = side?.contains(document.activeElement) && panel ? openers[panel] : undefined
+    panel = null
+    if (opener) void tick().then(() => opener.focus())
   }
 
   function announce(event: CallEvent) {
@@ -281,11 +349,22 @@
       case 'blocked':
         notices.add(m.blocked, { sticky: true })
         break
+      case 'notes':
+        // The open panel shows them by itself.
+        if (panel === 'transcript') break
+        notices.add(m.notesReady, {
+          action: {
+            label: m.open,
+            run: () => panel !== 'transcript' && open('transcript'),
+          },
+        })
+        break
       case 'chat':
         if (panel === 'chat' && !page.hidden) break
         chime('chat')
         if (panel === 'chat') break
-        notices.add(`${event.chat.name}: ${event.chat.text.slice(0, 90)}`, {
+        const { text, file } = event.chat
+        notices.add(`${event.chat.name}: ${text.slice(0, 90) || file?.name}`, {
           tag: `chat:${event.chat.id}`,
           action: { label: m.open, run: () => panel !== 'chat' && open('chat') },
         })
@@ -298,7 +377,11 @@
   })
 
   $effect(() => {
-    if (panel === 'chat' && !page.hidden) seen = call.chat.at(-1)?.id ?? 0
+    const last = call.chat.at(-1)?.id ?? 0
+    // A server that starts over counts its messages from one again.
+    if ((panel === 'chat' && !page.hidden) || last < untrack(() => seen)) seen = last
+    // They would only cover the very messages they are about.
+    if (panel === 'chat') untrack(() => notices.drop('chat:'))
   })
   $effect(() => {
     attention.waiting = unread + call.knocking.length
@@ -330,12 +413,33 @@
   $effect(() => {
     if (media.flipFailed) notices.add(i18n.m.flipFailed[media.flipFailed])
   })
-  let known = untrack(() => ({ mic: media.micProblem, camera: media.cameraProblem }))
+  // There is no such page after a reload.
+  let known = returned
+    ? { mic: null, camera: null }
+    : untrack(() => ({ mic: media.micProblem, camera: media.cameraProblem }))
   $effect(() => {
     const { micProblem: mic, cameraProblem: camera } = media
-    if (mic && mic !== known.mic) notices.add(i18n.m.mediaProblems[mic])
-    if (camera && camera !== known.camera) notices.add(i18n.m.cameraProblems[camera])
+    const before = known
     known = { mic, camera }
+    untrack(() => {
+      if (mic && mic !== before.mic) {
+        if (mic !== 'missing' && waits()) blocked(() => void turnOn('mic'))
+        else notices.add(i18n.m.mediaProblems[mic])
+      }
+      if (camera && camera !== before.camera) {
+        if (camera !== 'missing' && waits()) blocked(() => void turnOn('camera'))
+        else notices.add(i18n.m.cameraProblems[camera])
+      }
+    })
+  })
+
+  // The camera went off by itself, so somebody has to say so until it is settled.
+  $effect(() => {
+    if (!media.backgroundProblem) return
+    return during(i18n.m.backgroundProblems[media.backgroundProblem], {
+      label: i18n.m.backgroundWithout,
+      run: () => void media.showRoom(),
+    })
   })
 
   // Talking without being heard is the most common accident in meetings.
@@ -374,14 +478,19 @@
     })
   })
 
+  /** Whether the browser may still want a click on a page that was loaded again */
+  const waits = () => returned && !navigator.userActivation?.hasBeenActive
+
   let unblock: (() => void)[] = []
+  /** One button for all that the browser holds back */
   function blocked(retry: () => void) {
     unblock.push(retry)
     const run = () => {
       unblock.forEach((r) => r())
       unblock = []
     }
-    notices.add(i18n.m.soundBlocked, { sticky: true, action: { label: i18n.m.turnOn, run } })
+    const text = waits() ? i18n.m.needsClick : i18n.m.soundBlocked
+    notices.add(text, { sticky: true, action: { label: i18n.m.turnOn, run } })
   }
 
   async function shareScreen() {
@@ -399,9 +508,15 @@
     else call.leave()
   }
 
+  function unfloat() {
+    mini?.close()
+    void picture?.close().catch(() => {})
+  }
+
   /** The mini window: the speaker or the shared screen, above every other window. */
   async function float() {
-    if (mini) return mini.close()
+    if (floating) return unfloat()
+    if (!canFloat) return picture?.float()
     const api = (window as any).documentPictureInPicture
     const opened: Window = await api.requestWindow({ width: 400, height: 300 })
     for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) {
@@ -430,9 +545,10 @@
   }
 
   // The browser asks for the mini window when someone goes to another tab during a call. Only then
-  // may it open without a click. Coming back closes it.
+  // may it open without a click, and only for pages with https that use a microphone or camera.
+  // Coming back closes it.
   $effect(() => {
-    if (!canFloat || !settings.mini) return
+    if (!floats || !settings.mini) return
     let byItself = false
     const set = (handler: (() => void) | null) => {
       try {
@@ -443,7 +559,7 @@
       }
     }
     set(() => {
-      if (mini) return
+      if (floating) return
       byItself = true
       void float().catch(() => (byItself = false))
     })
@@ -456,9 +572,9 @@
       }
       if (byItself) {
         byItself = false
-        mini?.close()
-      } else if (!mini && !offered && call.others.length && Date.now() - left > 1500) {
-        // Some browsers never ask, Brave for one. There it takes a click.
+        unfloat()
+      } else if (!floating && !offered && Date.now() - left > 1500) {
+        // It did not ask, so here it takes a click.
         offered = true
         const run = () => void float().catch(() => {})
         notices.add(i18n.m.miniOffer, { action: { label: i18n.m.open, run } })
@@ -477,6 +593,16 @@
   $effect(() => {
     if (!touch && mayTalk) void untrack(() => media.readyMic())
   })
+
+  /**
+   * For the moment before the page goes. It must not come back with a microphone that only the space
+   * bar had opened.
+   */
+  export function settle() {
+    if (!talk.active) return
+    talk.forget()
+    void media.setMic(false, false)
+  }
 
   let pointed = false
   function keydown(event: KeyboardEvent) {
@@ -524,7 +650,7 @@
     spoke = talk.active
     was = { mic, camera }
   })
-  chime('enter')
+  if (!returned) chime('enter')
   $effect(() => () => chime('exit'))
 
   // Screens must not go dark in the middle of a meeting.
@@ -564,7 +690,6 @@
   onblur={() => talk.release()}
   onpointerdown={() => (pointed = true)}
   ononline={() => call.reconnectNow()}
-  onbeforeunload={(e) => recorder.since && e.preventDefault()}
 />
 
 {#each call.others as person (person.id)}
@@ -598,7 +723,7 @@
   class={['room', { 'with-panel': panel, typing: keyboard.bottom, full }]}
   style:inset-block="{keyboard.top}px {keyboard.bottom}px"
 >
-  <header>
+  <header inert={behind}>
     <Logo size={24} />
     <h1>{call.room?.name || i18n.m.meeting}</h1>
     <button class="code" onclick={copyLink} data-tip={i18n.m.copyLink}>
@@ -608,7 +733,10 @@
     {#if recording}
       <span class="recording" data-tip={i18n.m.recordingBy(recording.name)}>
         <i></i>{i18n.m.recording}
-        {#if taped}<time>{taped}</time>{:else}
+        {#if taped}
+          <time>{taped}</time>
+          <bdi class="size">{sizeText(recorder.size, i18n.lang)}</bdi>
+        {:else}
           <span class="sr-only">{i18n.m.recordingBy(recording.name)}</span>
         {/if}
       </span>
@@ -623,7 +751,7 @@
     {/if}
   </header>
 
-  <main>
+  <main inert={behind}>
     <Stage
       {call}
       {media}
@@ -640,14 +768,14 @@
   </main>
 
   {#if panel}
-    <aside class="card" aria-label={i18n.m[panel]}>
+    <aside bind:this={side} class="card" tabindex="-1" aria-label={i18n.m[panel]}>
       <div class="panel-title">
         <h2>{i18n.m[panel]}</h2>
         <button
           class="icon-button"
           aria-label={i18n.m.close}
           data-tip={i18n.m.close}
-          onclick={() => (panel = null)}
+          onclick={shut}
         >
           <X />
         </button>
@@ -658,7 +786,7 @@
     </aside>
   {/if}
 
-  <footer>
+  <footer inert={behind}>
     <div class="side">
       <Menu
         label="{nativeName(settings.lang!)}, {i18n.m.languageAndSound}"
@@ -738,10 +866,10 @@
           {@render reactions(close)}
         {/snippet}
       </Menu>
-      {#if canFloat}
+      {#if floats}
         <button
           class="round plain wide-only"
-          aria-pressed={!!mini}
+          aria-pressed={floating}
           aria-label={i18n.m.miniWindow}
           data-tip={i18n.m.miniWindow}
           onclick={() => void float().catch(() => {})}
@@ -768,6 +896,17 @@
                 onclick={item(() => call.setCaptions((settings.captions = !settings.captions)))}
               >
                 <CaptionsIcon />{i18n.m.captions}
+              </button>
+            </div>
+          {/if}
+          {#if floats}
+            <div class="narrow-only">
+              <button
+                role="menuitemcheckbox"
+                aria-checked={floating}
+                onclick={item(() => void float().catch(() => {}))}
+              >
+                <PictureInPicture2 />{i18n.m.miniWindow}
               </button>
             </div>
           {/if}
@@ -825,6 +964,7 @@
         data-tip={i18n.m.people}
         data-keys="{cap('Alt')} P"
         aria-keyshortcuts="Alt+P"
+        bind:this={openers.people}
         onclick={() => open('people')}
       >
         <Users /><span class="count">{call.people.length}</span>
@@ -836,6 +976,7 @@
         data-tip={i18n.m.chat}
         data-keys="{cap('Alt')} C"
         aria-keyshortcuts="Alt+C"
+        bind:this={openers.chat}
         onclick={() => open('chat')}
       >
         <MessageSquare />{#if unread}<span class="count new">{unread}</span>{/if}
@@ -846,6 +987,7 @@
           aria-pressed={panel === 'transcript'}
           aria-label={i18n.m.transcript}
           data-tip={i18n.m.transcript}
+          bind:this={openers.transcript}
           onclick={() => open('transcript')}
         >
           <ScrollText />
@@ -853,6 +995,10 @@
       {/if}
     </div>
   </footer>
+
+  {#if !canFloat && canFloatVideo}
+    <Picture {call} {media} bind:this={picture} bind:open={pictured} />
+  {/if}
 
   <div class="notices" role="region" aria-label={i18n.m.notifications}>
     {#if call.status === 'reconnecting'}
@@ -914,7 +1060,7 @@
   <Shortcuts bind:open={showKeys} />
   <Dialog bind:open={showLook} title={i18n.m.look}><Look modes={false} /></Dialog>
   <ViewDialog bind:open={showView} bind:hidden={hideMe} two={call.others.length === 1} />
-  <LeaveDialog bind:open={ending} {call} />
+  <LeaveDialog bind:open={ending} {call} recording={!!recorder.since} />
   <PersonDialogs {call} />
 </div>
 
@@ -995,8 +1141,11 @@
     border-radius: 50%;
     background: var(--danger-text);
   }
-  .recording time {
+  .recording :is(time, .size) {
     font-variant-numeric: tabular-nums;
+  }
+  .size {
+    font-weight: 400;
   }
   .interpreting {
     display: flex;
@@ -1052,6 +1201,9 @@
     margin-inline-end: 0.75rem;
     border-radius: var(--radius-l);
     overflow: hidden;
+  }
+  aside:focus-visible {
+    outline-offset: -2px;
   }
   .panel-title {
     display: flex;
@@ -1157,6 +1309,8 @@
     position: absolute;
     inset-block-start: 3.5rem;
     inset-inline: 1rem;
+    /* A question or a warning must not hide behind a small picture or an open panel. */
+    z-index: 6;
     display: grid;
     justify-items: center;
     gap: 0.5rem;
@@ -1218,6 +1372,9 @@
     }
   }
   @media (width < 53rem) {
+    .size {
+      display: none;
+    }
     aside {
       position: absolute;
       inset: 0;
@@ -1229,9 +1386,7 @@
       border-radius: 0;
       background: var(--bg);
     }
-    /* A question or a warning must not hide behind an open panel. */
     .notices {
-      z-index: 6;
       inset-block-start: calc(3.5rem + env(safe-area-inset-top));
     }
     header {

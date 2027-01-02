@@ -36,7 +36,7 @@
 {#if modes}
   <fieldset>
     <legend>{i18n.m.mode}</legend>
-    <div class="modes">
+    <div class="segments">
       {#each [null, 'light', 'dark'] as const as mode (mode)}
         <label>
           <input
@@ -97,31 +97,5 @@
   }
   .themes input:focus-visible + .swatch {
     outline: 3px solid var(--accent-text);
-  }
-  .modes {
-    display: grid;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-auto-flow: column;
-    padding: 0.1875rem;
-    border-radius: var(--round);
-    background: var(--fill);
-  }
-  .modes label {
-    position: relative;
-    padding: 0.375rem 0.75rem;
-    border: 1px solid transparent;
-    border-radius: var(--round);
-    color: var(--text-soft);
-    font-size: 0.875rem;
-    text-align: center;
-  }
-  .modes label:has(:checked) {
-    border-color: var(--border-strong);
-    background: var(--surface);
-    color: var(--text);
-    font-weight: 600;
-  }
-  .modes label:has(:focus-visible) {
-    outline: 2px solid var(--accent-text);
   }
 </style>

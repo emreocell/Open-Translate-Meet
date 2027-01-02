@@ -1,7 +1,11 @@
 <script lang="ts" module>
+  /** The items people can see. On a wide window the reactions in a menu are hidden, for one. */
+  const itemsOf = (menu: HTMLElement) =>
+    [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]')].filter((i) => i.checkVisibility())
+
   /** Arrow keys, Home and End move between the items of a menu. */
   export function menuKeys(event: KeyboardEvent & { currentTarget: HTMLElement }) {
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')]
+    const items = itemsOf(event.currentTarget)
     const at = items.indexOf(document.activeElement as HTMLElement)
     const next = {
       ArrowDown: at + 1,
@@ -16,7 +20,7 @@
 </script>
 
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { tick, type Snippet } from 'svelte'
 
   let {
     label,
@@ -26,6 +30,7 @@
     menu = true,
     pressed,
     below,
+    beside,
     hint = true,
   }: {
     label: string
@@ -38,6 +43,8 @@
     pressed?: boolean
     /** Opens downwards first, from this edge of the button */
     below?: 'start' | 'end'
+    /** The anchor name of something that has to stay visible. The panel opens next to it */
+    beside?: string
     /** False where the button already shows its label */
     hint?: boolean
   } = $props()
@@ -45,11 +52,27 @@
   const id = $props.id()
   let panel: HTMLElement
   let open = $state(false)
+  /** Opened with a key. Such a click counts no presses of the mouse. */
+  let byKey = false
   const close = () => panel.hidePopover()
+  const enter = () => itemsOf(panel)[0]?.focus()
 
-  function toggled(event: ToggleEvent) {
+  async function toggled(event: ToggleEvent) {
     open = event.newState === 'open'
-    if (open && menu) panel.querySelector<HTMLElement>('[role^="menuitem"]')?.focus()
+    if (!open || !menu || !byKey) return
+    // The items are only there once the open menu is drawn.
+    await tick()
+    if (open) enter()
+  }
+
+  /** The arrow opens a menu too, and goes into one that a click has opened. */
+  function arrow(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+    if (!menu || event.key !== 'ArrowDown') return
+    event.preventDefault()
+    if (event.repeat) return
+    // `open` follows a moment later, and a key can be faster.
+    if (panel.matches(':popover-open')) enter()
+    else event.currentTarget.click()
   }
 </script>
 
@@ -62,6 +85,8 @@
   aria-expanded={open}
   aria-pressed={pressed}
   popovertarget="{id}-menu"
+  onclick={(e) => (byKey = e.detail === 0)}
+  onkeydown={arrow}
   style:anchor-name="--{id}"
 >
   {@render trigger()}
@@ -69,12 +94,12 @@
 <div
   bind:this={panel}
   id="{id}-menu"
-  class={['menu', below]}
+  class={['menu', below, { beside }]}
   popover="auto"
   role={menu ? 'menu' : 'dialog'}
   aria-label={label}
   tabindex="-1"
-  style:position-anchor="--{id}"
+  style:position-anchor={beside ?? `--${id}`}
   ontoggle={toggled}
   onkeydown={(e) => menu && menuKeys(e)}
 >
@@ -119,6 +144,17 @@
         flip-block,
         flip-inline,
         flip-block flip-inline;
+    }
+    .menu.beside {
+      max-block-size: calc(100% - 1rem);
+      position-area: center inline-end;
+      position-try-fallbacks: block-end;
+    }
+    @media (width < 52rem) and (height >= 32rem) {
+      .menu.beside {
+        position-area: block-end;
+        position-try-fallbacks: none;
+      }
     }
   }
   .menu :global([role^='menuitem']) {

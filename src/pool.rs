@@ -8,8 +8,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::time::Instant;
 
+/// After this long, a lane that was too full gets one more piece of work.
+const GROWS: Duration = Duration::from_secs(600);
+
 pub struct Pool<T> {
     lanes: Vec<Lane<T>>,
+    /// Work that starts at the same moment chooses one after the other. Otherwise all of it would
+    /// find the same lane idle
+    choosing: Mutex<()>,
 }
 
 struct Lane<T> {
@@ -27,8 +33,22 @@ struct Load {
     last: Option<Instant>,
     rests_until: Option<Instant>,
     failures: u32,
+    /// How much work at once was still fine when more was refused, and when that was
+    most: Option<(usize, Instant)>,
     /// Rests because its limit is used up or its key was refused, so asking again is pointless
     spent: bool,
+}
+
+/// For whoever runs the server
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct LaneState {
+    busy: usize,
+    /// Seconds until it is used again
+    rests: Option<u64>,
+    /// Rests because its limit is used up or the provider refused it
+    spent: bool,
+    /// How much work at once it took before one more was refused
+    most: Option<usize>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -112,6 +132,16 @@ fn until_reset(now: SystemTime) -> Duration {
     Duration::from_secs(DAY - (now + DAY - 8 * 3600) % DAY)
 }
 
+impl Load {
+    /// What one more piece would probably break. A limit can grow, so it is tested again bit by bit.
+    fn is_full(&self, now: Instant) -> bool {
+        self.most.is_some_and(|(most, since)| {
+            let more = (now - since).as_secs() / GROWS.as_secs();
+            self.busy >= most + more as usize
+        })
+    }
+}
+
 impl<T> Pool<T> {
     /// Takes what to work with, its name for the log, and its rank.
     pub fn new(lanes: impl IntoIterator<Item = (T, String, usize)>) -> Arc<Self> {
@@ -123,6 +153,7 @@ impl<T> Pool<T> {
         });
         Arc::new(Self {
             lanes: lanes.collect(),
+            choosing: Mutex::default(),
         })
     }
 
@@ -141,6 +172,7 @@ impl<T> Pool<T> {
     /// The best lane for the next piece of work. `tried` holds the ones that just failed at it.
     /// Resting lanes are only used when there is nothing else at all.
     pub fn next(self: &Arc<Self>, fits: impl Fn(&T) -> bool, tried: &[usize]) -> Option<Turn<T>> {
+        let _alone = self.choosing.lock().unwrap();
         let at = self.best(fits, tried)?;
         let mut load = self.lanes[at].load.lock().unwrap();
         load.busy += 1;
@@ -168,6 +200,25 @@ impl<T> Pool<T> {
         lanes.collect::<Option<Vec<_>>>()?.into_iter().min()
     }
 
+    /// How the lane with this name does
+    pub fn state(&self, name: &str) -> Option<LaneState> {
+        let load = self
+            .lanes
+            .iter()
+            .find(|l| l.name == name)?
+            .load
+            .lock()
+            .unwrap();
+        let now = Instant::now();
+        let rests = load.rests_until.filter(|until| *until > now);
+        Some(LaneState {
+            busy: load.busy,
+            rests: rests.map(|until| (until - now).as_secs()),
+            spent: load.spent && rests.is_some(),
+            most: load.most.map(|(most, _)| most),
+        })
+    }
+
     /// Pieces of work that run on the lane with this name
     pub fn busy(&self, name: &str) -> usize {
         let lane = self.lanes.iter().find(|l| l.name == name);
@@ -177,12 +228,14 @@ impl<T> Pool<T> {
     fn best(&self, fits: impl Fn(&T) -> bool, tried: &[usize]) -> Option<usize> {
         let now = Instant::now();
         let candidates = self.lanes.iter().enumerate();
+        // One that is full only gets more when all are, also those of the next rank.
         let ((rests_until, ..), at) = candidates
             .filter(|(at, lane)| fits(&lane.with) && !tried.contains(at))
             .map(|(at, lane)| {
                 let load = lane.load.lock().unwrap();
                 let rests_until = load.rests_until.filter(|until| *until > now);
-                ((rests_until, lane.rank, load.busy, load.last), at)
+                let full = load.is_full(now);
+                ((rests_until, full, lane.rank, load.busy, load.last), at)
             })
             .min()?;
         (rests_until.is_none() || tried.is_empty()).then_some(at)
@@ -222,7 +275,14 @@ impl<T> Turn<T> {
 
     pub fn failed_with(&self, trouble: Trouble) {
         let mut load = self.pool.lanes[self.at].load.lock().unwrap();
-        load.rests_until = Some(Instant::now() + trouble.rest(load.failures));
+        let now = Instant::now();
+        // When a lane breaks, all its work fails one after the other. Only the first one tells how
+        // much was too much.
+        let first = load.rests_until.is_none_or(|until| until <= now);
+        if first && load.busy > 1 && matches!(trouble, Trouble::Quota | Trouble::Minute) {
+            load.most = Some((load.busy - 1, now));
+        }
+        load.rests_until = Some(now + trouble.rest(load.failures));
         load.failures += 1;
         load.spent = trouble != Trouble::Other;
     }
@@ -258,6 +318,22 @@ mod tests {
         assert_eq!(pool.next(any, &[]).unwrap().at, free);
     }
 
+    #[test]
+    fn work_that_starts_at_the_same_moment_is_shared_too() {
+        for _ in 0..500 {
+            let (pool, start) = (pool(&[0, 0]), std::sync::Barrier::new(2));
+            let take = || {
+                start.wait();
+                pool.next(any, &[]).unwrap()
+            };
+            let (one, two) = std::thread::scope(|s| {
+                let (one, two) = (s.spawn(take), s.spawn(take));
+                (one.join().unwrap(), two.join().unwrap())
+            });
+            assert_ne!(one.at, two.at);
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_spent_key_rests_and_comes_back() {
         let pool = pool(&[0, 1]);
@@ -275,6 +351,28 @@ mod tests {
         turn.failed("provider answered HTTP 429 Too Many Requests");
         tokio::time::advance(Duration::from_secs(61)).await;
         assert_eq!(pool.next(any, &[]).unwrap().at, 1, "rests longer now");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_is_not_filled_beyond_what_it_took_before() {
+        let pool = pool(&[0, 1]);
+        let mut held: Vec<_> = (0..3).map(|_| pool.next(any, &[]).unwrap()).collect();
+        assert!(held.iter().all(|t| t.at == 0), "the second only helps out");
+        for turn in held.drain(..) {
+            turn.failed("429 limit: 20000, tokens per minute");
+        }
+        tokio::time::advance(Duration::from_secs(61)).await;
+        let mut at = || {
+            held.push(pool.next(any, &[]).unwrap());
+            held.last().unwrap().at
+        };
+        assert_eq!([at(), at(), at(), at()], [0, 0, 1, 1], "two were fine");
+        tokio::time::advance(GROWS).await;
+        assert_eq!(
+            [at(), at()],
+            [0, 1],
+            "one more, to see whether that works now"
+        );
     }
 
     #[tokio::test(start_paused = true)]

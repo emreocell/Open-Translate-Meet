@@ -72,8 +72,20 @@ const frames = (page: Page) =>
     return (await decoded()) - before
   })
 
-async function accessible(page: Page) {
+async function accessible(page: Page, part = 'html') {
+  // While a window still fades in, its colours are not the ones people read.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter(
+          (a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity,
+        )
+        .map((a) => a.finished),
+    ),
+  )
   const { violations } = await new AxeBuilder({ page })
+    .include(part)
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze()
   expect(violations.map((v) => [v.id, v.nodes.map((n) => n.html.slice(0, 160))])).toEqual([])
@@ -357,6 +369,8 @@ test('a new name reaches everybody and stays', async ({ browser, page }) => {
   await bora.getByRole('dialog').getByLabel('Your name').fill('Bora K.')
   await bora.keyboard.press('Enter')
   await expect(tile(page, 'Bora K.')).toBeVisible()
+  await bora.getByRole('button', { name: 'Leave' }).click()
+  await expect(bora.getByRole('heading', { name: 'You left' })).toBeVisible()
   await bora.goto(url)
   await expect(bora.getByLabel('Your name')).toHaveValue('Bora K.')
 })
@@ -438,9 +452,11 @@ for (const theme of ['sky', 'forest'] as const) {
     await page.keyboard.press('Enter')
     await expect(panel.getByText('New guests need it')).toBeVisible()
     await expect(panel.getByRole('button', { name: 'Lower all hands' })).toBeVisible()
+    await accessible(page)
     await panel.getByRole('button', { name: 'Actions for Bora' }).click()
     await expect(page.getByRole('menuitem', { name: 'Mute', exact: true })).toBeFocused()
-    await accessible(page)
+    // Only the menu: a button that it half covers would count as too small.
+    await accessible(page, '.menu:popover-open')
     await page.keyboard.press('Escape')
     await expect(panel.getByRole('button', { name: 'Actions for Bora' })).toBeFocused()
     await expect(

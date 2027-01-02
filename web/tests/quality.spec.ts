@@ -6,6 +6,17 @@ test.use({ extraHTTPHeaders: { 'X-Forwarded-For': '192.0.2.40' } })
 
 /** Automatic checks catch part of the accessibility problems. Keyboard and screen readers still need people. */
 async function accessible(page: Page) {
+  // While a window still fades in, its colours are not the ones people read.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter(
+          (a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity,
+        )
+        .map((a) => a.finished),
+    ),
+  )
   const { violations } = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
     .analyze()
@@ -160,20 +171,60 @@ test('the example conversation stays calm while people use the page', async ({ p
   await expect(example).toBeVisible()
   await example.evaluate(async (figure) => {
     // On a slow machine the animations have not begun yet, and beginning is no restart.
-    await Promise.all(figure.getAnimations({ subtree: true }).map((a) => a.ready))
+    await Promise.allSettled(figure.getAnimations({ subtree: true }).map((a) => a.ready))
     for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
-    ;(window as any).restarts = 0
-    for (const type of ['animationstart', 'animationcancel']) {
-      figure.addEventListener(type, () => (window as any).restarts++, true)
-    }
+    // Only whoever still speaks counts: for the others it ends because the next one talks.
+    let restarts = 0
+    const restart = (e: Event) => (e.target as Element).closest('.person.now') && restarts++
+    figure.addEventListener('animationcancel', restart, true)
+    ;(window as any).restarts = () => restarts
   })
-  const size = await example.locator('.said').boundingBox()
+  const size = await example.locator('.lines').boundingBox()
   await page.getByRole('button', { name: 'Start a meeting' }).hover()
   await page.waitForTimeout(700)
   await page.getByRole('button', { name: 'Options' }).click()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Join', exact: true }).click()
-  await expect(example.locator('.said .now')).toHaveText('The new version is ready to ship.')
-  expect(await page.evaluate(() => (window as any).restarts)).toBe(0)
-  expect(await example.locator('.said').boundingBox()).toEqual(size)
+  await expect(example.locator('.lines .now .said')).toContainText('Kenji')
+  expect(await page.evaluate(() => (window as any).restarts())).toBe(0)
+  expect(await example.locator('.lines').boundingBox()).toEqual(size)
+
+  await page.getByRole('button', { name: 'Pause the example' }).click()
+  await page.waitForTimeout(5200)
+  await expect(example.locator('.lines .now .said')).toContainText('Kenji')
+})
+
+test('every language of the app fits on the start page, with a headline of two lines', async ({
+  page,
+}) => {
+  const sizes = [
+    { width: 360, height: 640 },
+    { width: 390, height: 844 },
+    { width: 844, height: 390 },
+    { width: 1280, height: 720 },
+  ]
+  test.slow()
+  await page.goto('/')
+  await page.getByRole('combobox', { name: 'Language of the app' }).click()
+  const names = await page.getByRole('option').allTextContents()
+  expect(names.length).toBeGreaterThan(10)
+  await page.keyboard.press('Escape')
+  for (const name of names) {
+    await page.setViewportSize(sizes[3])
+    await page.locator('header').getByRole('combobox').click()
+    await page.getByRole('option', { name: name.trim(), exact: true }).click()
+    await expect(page.locator('header').getByRole('combobox')).toContainText(name.trim())
+    for (const size of sizes) {
+      await page.setViewportSize(size)
+      await page.waitForTimeout(60)
+      const over = await page.evaluate(() => {
+        const { scrollWidth, scrollHeight, clientWidth, clientHeight } = document.documentElement
+        const lines = [...document.querySelectorAll('h1 span')].map(
+          (s) => s.getClientRects().length,
+        )
+        return { x: scrollWidth - clientWidth, y: scrollHeight - clientHeight, lines }
+      })
+      expect(over, `${name} ${size.width}x${size.height}`).toEqual({ x: 0, y: 0, lines: [1, 1] })
+    }
+  }
 })

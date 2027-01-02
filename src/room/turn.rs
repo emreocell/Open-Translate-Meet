@@ -358,6 +358,11 @@ mod tests {
         assert!(!interrupts(&c), "short sounds do not add up");
     }
 
+    const HERE: super::super::Origin = super::super::Origin {
+        ip: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+        paid_only: false,
+    };
+
     struct Nobody;
 
     impl super::super::Keeper for Nobody {
@@ -375,7 +380,11 @@ mod tests {
         fn new_agent_key(&self) -> String {
             String::new()
         }
+        fn knows_agent_key(&self, _: &str) -> bool {
+            true
+        }
         fn forget_agent_keys(&self) {}
+        fn entered(&self) {}
         fn ended(&self) {}
     }
 
@@ -384,15 +393,10 @@ mod tests {
         let config = crate::config::tests::load("", &[], &[]);
         let local = std::net::Ipv4Addr::LOCALHOST.into();
         let net = MediaNet::bind(0, vec![local], false).await.unwrap();
-        let ctx = Context {
-            net,
-            speech: Engine::new(&config).unwrap(),
-            text: TextEngine::new(&config).unwrap(),
-            voices: Voices::new(&config).unwrap(),
-            max_participants: 9,
-        };
+        let ctx = Context::new(net, Ai::new(&config).unwrap(), &config, Glossary::default());
         Room {
             ctx: Arc::new(ctx),
+            meeting: Arc::default(),
             keeper: Arc::new(Nobody),
             rules: Rules {
                 id: "a".into(),
@@ -402,6 +406,7 @@ mod tests {
                 lobby: false,
                 allowed: Allowed::default(),
                 blocked: vec![],
+                glossary: Glossary::default(),
             },
             control: mpsc::unbounded_channel().0,
             packets: mpsc::channel(1).0,
@@ -411,15 +416,18 @@ mod tests {
             next_id: 1,
             lines: VecDeque::new(),
             chat: VecDeque::new(),
+            files: vec![],
             log: Arc::default(),
             speaking: vec![],
             empty_since: None,
             spotlight: None,
             cohosts: vec![],
             notes_at: None,
+            letters: Default::default(),
             looks: look::Looks::default(),
             attended: false,
-            tries: (0, Instant::now()),
+            tries: Tries::default(),
+            texts: Budget::new(TEXTS),
             closing: false,
         }
     }
@@ -431,10 +439,10 @@ mod tests {
         let mut room = room().await;
         let hello = serde_json::json!({ "name": "Ada", "lang": "en" });
         let (out, _messages) = mpsc::channel(64);
-        let (ada, _) = room.join(serde_json::from_value(hello).unwrap(), out);
+        let (ada, _) = room.join(serde_json::from_value(hello).unwrap(), HERE, out);
         let (stop, mut stops) = mpsc::unbounded_channel();
         let mut agent = |name: &str| {
-            let joined = room.join_agent(name.into(), "en", None, stop.clone());
+            let joined = room.join_agent(name.into(), "en", None, HERE.ip, None, stop.clone());
             joined.unwrap_or_else(|_| panic!("no seat"))
         };
         let (claude, other) = (agent("Claude"), agent("Other"));

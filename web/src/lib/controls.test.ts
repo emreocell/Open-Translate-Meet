@@ -107,6 +107,7 @@ describe('keyboard', () => {
     altKey: false,
     shiftKey: false,
     isComposing: false,
+    keyCode: 0,
     getModifierState: (key) => key === 'AltGraph' && !!over.graph,
     ...over,
   })
@@ -130,6 +131,8 @@ describe('keyboard', () => {
     expect(action({ key: '?', code: 'Slash', shiftKey: true }, 'layer')).toBeNull()
     expect(action({ key: 'c', code: 'KeyC', altKey: true }, 'typing')).toBeNull()
     expect(action({ key: ' ', code: 'Space', isComposing: true })).toBeNull()
+    // Safari, for the key that confirms a word
+    expect(action({ key: ' ', code: 'Space', keyCode: 229 })).toBeNull()
   })
 
   it('works on Turkish and Cyrillic keyboards', () => {
@@ -290,6 +293,12 @@ class FakeTrack extends EventTarget {
     super()
   }
   getSettings = () => this.settings
+  clone() {
+    const copy = new FakeTrack(this.kind, this.settings)
+    this.copies.push(copy)
+    return copy
+  }
+  copies: FakeTrack[] = []
   applyConstraints = async () => {}
   stop() {
     this.readyState = 'ended'
@@ -409,5 +418,186 @@ describe('two cameras', () => {
     await media.setMic(true, false)
     expect(seen).toEqual([false])
     expect(media.mic!.enabled).toBe(true)
+  })
+})
+
+/** Stands in for the one that needs a graphics card. */
+const effects: { lens: any; setups: any[]; track: any; stopped: boolean; trouble: any }[] = []
+let effectWorks = true
+vi.mock('./background/effect', () => ({
+  startEffect: async (lens: any, setup: any, trouble: any) => {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    if (!effectWorks) throw new Error('no graphics card')
+    const effect = {
+      lens,
+      setups: [setup],
+      track: new FakeTrack('video', {}),
+      stopped: false,
+      trouble,
+      set: (next: any) => effect.setups.push(next),
+      stop: () => {
+        effect.stopped = true
+        effect.track.stop()
+      },
+    }
+    effects.push(effect)
+    return effect
+  },
+}))
+vi.mock('./background/picture', () => ({ loadPicture: async () => null }))
+
+describe('a background', () => {
+  let phone: Phone
+  let media: Media
+  /** Everything that others could have seen so far */
+  let shown: Set<unknown>
+  let settings: typeof import('./settings.svelte').settings
+
+  const wait = (ms = 3000) => vi.advanceTimersByTimeAsync(ms)
+  const done = async (work: Promise<unknown>) => {
+    await wait()
+    await work
+  }
+  const raw = () => [...shown].filter((t) => t && !effects.some((e) => e.track === t))
+
+  beforeEach(async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    effects.length = 0
+    effectWorks = true
+    shown = new Set()
+    phone = new Phone()
+    ;({ settings } = await import('./settings.svelte'))
+    const { Media } = await import('./media.svelte')
+    media = new Media()
+    media.onchange = () => shown.add(media.camera)
+  })
+  afterEach(() => {
+    media.stop()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('is there before the first picture is', async () => {
+    settings.background = 'strong'
+    const start = media.start()
+    await wait(100)
+    expect(media.camera).toBeNull()
+    expect(media.preparing).toBe(true)
+    await done(start)
+    expect(media.preparing).toBe(false)
+    expect(media.camera).toBe(effects[0]!.track)
+    expect(media.camera!.contentHint).toBe('motion')
+    expect(effects[0]!.setups[0].choice).toBe('strong')
+    expect(raw()).toEqual([])
+  })
+
+  it('hides the room from the moment it is chosen', async () => {
+    await done(media.start())
+    const before = media.camera as unknown as FakeTrack
+    shown.clear()
+    const change = media.setBackground('night')
+    expect(media.camera).toBeNull()
+    // What others saw is over for good, while the camera itself stays open.
+    expect(before.readyState).toBe('ended')
+    await done(change)
+    expect(raw()).toEqual([])
+    expect(media.camera).toBe(effects[0]!.track)
+    expect(effects[0]!.lens.readyState).toBe('live')
+    expect(phone.asked).toHaveLength(1)
+    expect(settings.background).toBe('night')
+  })
+
+  it('changes without an interruption, and goes away again', async () => {
+    settings.background = 'soft'
+    await done(media.start())
+    const { camera } = media
+    await done(media.setBackground('aurora'))
+    expect(media.camera).toBe(camera)
+    expect(effects).toHaveLength(1)
+    expect(effects[0]!.setups.at(-1).choice).toBe('aurora')
+    await done(media.setBackground('none'))
+    expect(effects[0]!.stopped).toBe(true)
+    expect(media.camera).toBe(effects[0]!.lens)
+    expect(media.camera!.readyState).toBe('live')
+  })
+
+  it('lets go of the camera when it is switched off, ready or not', async () => {
+    settings.background = 'strong'
+    await done(media.start())
+    await done(media.setCamera(false))
+    expect(effects[0]!.stopped).toBe(true)
+    expect(effects[0]!.lens.readyState).toBe('ended')
+    void media.setCamera(true)
+    await wait(100)
+    const second = phone.open!
+    void media.setCamera(false)
+    expect(second.readyState).toBe('ended')
+    await wait()
+    expect(media.camera).toBeNull()
+    expect(media.preparing).toBe(false)
+    expect(effects.every((e) => e.stopped)).toBe(true)
+  })
+
+  it('that does not work turns the camera off instead of showing the room', async () => {
+    effectWorks = false
+    settings.background = 'strong'
+    await done(media.start())
+    expect(raw()).toEqual([])
+    expect(media.camera).toBeNull()
+    expect(media.cameraOn).toBe(false)
+    expect(media.backgroundProblem).toBe('failed')
+    expect(phone.open!.readyState).toBe('ended')
+    // The switch itself was not touched, and neither was the choice.
+    expect(settings.cameraOn).toBe(true)
+    expect(settings.background).toBe('strong')
+    await done(media.showRoom())
+    expect(media.camera!.readyState).toBe('live')
+    expect(media.backgroundProblem).toBeNull()
+    expect(settings.background).toBe('none')
+  })
+
+  it('gets one more try when it breaks, and is too slow only once', async () => {
+    settings.background = 'strong'
+    await done(media.start())
+    effects[0]!.trouble('failed')
+    await wait()
+    expect(media.camera).toBe(effects[1]!.track)
+    expect(effects[0]!.stopped).toBe(true)
+    effects[1]!.trouble('failed')
+    await wait()
+    expect(media.cameraOn).toBe(false)
+    expect(media.backgroundProblem).toBe('failed')
+    await done(media.setCamera(true))
+    expect(media.backgroundProblem).toBeNull()
+    effects.at(-1)!.trouble('slow')
+    await wait()
+    expect(media.cameraOn).toBe(false)
+    expect(media.backgroundProblem).toBe('slow')
+    expect(raw()).toEqual([])
+  })
+
+  it('comes along to the other camera, and back after a lock', async () => {
+    settings.background = 'strong'
+    await done(media.start())
+    await done(media.flip())
+    expect(media.facing).toBe('environment')
+    expect(effects[0]!.stopped).toBe(true)
+    expect(effects[1]!.lens).toBe(phone.open)
+    expect(media.camera).toBe(effects[1]!.track)
+    phone.look(true)
+    phone.open!.end()
+    await wait()
+    expect(media.camera).toBeNull()
+    phone.look(false)
+    await wait()
+    expect(media.camera).toBe(effects.at(-1)!.track)
+    expect(raw()).toEqual([])
+  })
+
+  it('blurs when the own picture is gone', async () => {
+    settings.background = 'picture'
+    await done(media.start())
+    expect(effects[0]!.setups[0].choice).toBe('strong')
   })
 })

@@ -32,8 +32,10 @@ export class Notices {
     if (!notice.sticky) setTimeout(() => this.close(notice.key), 5000)
   }
 
+  /** With a colon at the end, everything of that kind goes. */
   drop(tag: string) {
-    this.list = this.list.filter((n) => n.tag !== tag)
+    const gone = (n: Notice) => (tag.endsWith(':') ? n.tag?.startsWith(tag) : n.tag === tag)
+    this.list = this.list.filter((n) => !gone(n))
   }
 
   close(id: number) {

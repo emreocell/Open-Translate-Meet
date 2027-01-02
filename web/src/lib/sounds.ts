@@ -23,6 +23,11 @@ const TUNES = {
 export function chime(tune: keyof typeof TUNES) {
   if (!settings.sounds) return
   context ??= new AudioContext()
+  if (context.state === 'suspended') {
+    // Until the first click some browsers keep it asleep, and would play everything at once then.
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return
+    void context.resume()
+  }
   const { currentTime, destination } = context
   const { notes, quick }: { notes: number[]; quick?: boolean } = TUNES[tune]
   const [step, length, loud] = quick ? [0.06, 0.12, 0.04] : [0.11, 0.24, 0.07]

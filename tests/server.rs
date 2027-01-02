@@ -14,8 +14,14 @@ use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+#[path = "server/files.rs"]
+mod files;
+#[path = "server/mail.rs"]
+mod mail;
 
 const MASTER: &str = "test-master-key";
 
@@ -40,6 +46,16 @@ fn free_port() -> u16 {
 
 impl Server {
     async fn start(settings: &[(&str, &str)]) -> Self {
+        for _ in 0..3 {
+            if let Some(server) = Self::try_start(settings).await {
+                return server;
+            }
+        }
+        panic!("the server did not start");
+    }
+
+    /// Nothing when something else took the free port in the meantime
+    async fn try_start(settings: &[(&str, &str)]) -> Option<Self> {
         let addr = SocketAddr::from(([127, 0, 0, 1], free_port()));
         let data = std::env::temp_dir().join(format!("otm-test-{}", addr.port()));
         let mut command = Command::new(env!("CARGO_BIN_EXE_otm"));
@@ -61,17 +77,21 @@ impl Server {
             data,
         };
         for _ in 0..100 {
-            // Without a limit, Windows retries a refused connection for two seconds.
-            let connect = timeout(Duration::from_millis(200), TcpStream::connect(addr));
-            if matches!(connect.await, Ok(Ok(_))) {
-                return server;
-            }
             if let Some(status) = server.process.try_wait().unwrap() {
-                panic!("the server stopped: {status}");
+                eprintln!("the server stopped: {status}");
+                return None;
+            }
+            // A connection alone proves nothing: on Linux it can even reach itself. And without a
+            // limit, Windows retries a refused one for two seconds.
+            let health = http().get(server.url("/health")).send();
+            if let Ok(Ok(answer)) = timeout(Duration::from_millis(500), health).await
+                && answer.status() == StatusCode::OK
+            {
+                return Some(server);
             }
             sleep(Duration::from_millis(50)).await;
         }
-        panic!("the server did not start");
+        None
     }
 
     fn url(&self, path: &str) -> String {
@@ -132,8 +152,9 @@ impl Socket {
     }
 
     async fn next(&mut self) -> Message {
-        let next = timeout(Duration::from_secs(10), self.0.next()).await;
-        next.expect("no message in 10 seconds")
+        // Longer than the server waits for somebody whose page loads again
+        let next = timeout(Duration::from_secs(20), self.0.next()).await;
+        next.expect("no message in 20 seconds")
             .expect("closed")
             .unwrap()
     }
@@ -730,6 +751,187 @@ async fn another_key_takes_over_when_one_is_spent() {
     assert_eq!(line["text"], "Good morning");
     assert_eq!(seen.recv().await.unwrap()["key"], SPENT);
     assert_eq!(seen.recv().await.unwrap()["key"], "good-test-key");
+}
+
+/// Somebody joins who listens in Turkish, from this country.
+async fn arrive_from(server: &Server, room: &str, country: &str) -> Socket {
+    let url = format!("ws://{}/api/rooms/{room}/ws", server.addr);
+    let mut request = url.into_client_request().unwrap();
+    let headers = request.headers_mut();
+    headers.insert("cf-ipcountry", country.parse().unwrap());
+    let mut bora = Socket(tokio_tungstenite::connect_async(request).await.unwrap().0);
+    bora.send(json!({ "type": "join", "name": "Bora", "lang": "tr", "captions": true }))
+        .await;
+    bora.wait_for("welcome").await;
+    bora
+}
+
+/// The same in a meeting where somebody speaks English
+async fn listen_from(server: &Server, country: &str) -> (Socket, Socket) {
+    let room = server.create(json!({})).await;
+    let bora = arrive_from(server, &room.id, country).await;
+    let mut speaker = server
+        .bot(&room.id, json!({ "name": "Speaker", "language": "en" }))
+        .await;
+    for frame in speech() {
+        speaker.0.send(frame).await.unwrap();
+    }
+    (bora, speaker)
+}
+
+#[tokio::test]
+async fn some_countries_only_get_paid_keys() {
+    let (url, mut seen) = fake_gemini().await;
+    let settings = [
+        ("GEMINI_API_KEY", "free-test-key"),
+        ("OTM_SPEECH_URL", url.as_str()),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+        ("OTM_TRUST_PROXY", "true"),
+        ("OTM_PAID_ONLY_IN", "EEA"),
+        ("GEMINI_PAID_API_KEY", "paid-test-key"),
+    ];
+    let live = |m: &Value| m["type"] == "interpreter" && m["state"] == "live";
+    let server = Server::start(&settings).await;
+    for (country, key) in [("TR", "free-test-key"), ("DE", "paid-test-key")] {
+        let (mut bora, _speaker) = listen_from(&server, country).await;
+        bora.wait(live).await;
+        assert_eq!(seen.recv().await.unwrap()["key"], key, "{country}");
+        assert!(seen.recv().await.unwrap().get("setup").is_some());
+    }
+
+    // One person from there is enough, also when they come later.
+    let room = server.create(json!({})).await;
+    let mut bora = arrive_from(&server, &room.id, "TR").await;
+    let hello = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, hello).await;
+    for (country, key) in [("TR", "free-test-key"), ("DE", "paid-test-key")] {
+        let _guest = arrive_from(&server, &room.id, country).await;
+        for frame in speech() {
+            speaker.0.send(frame).await.unwrap();
+        }
+        bora.wait(live).await;
+        assert_eq!(seen.recv().await.unwrap()["key"], key, "{country}");
+        assert!(seen.recv().await.unwrap().get("setup").is_some());
+    }
+
+    // Without a paid key people there still meet. They only have no interpreter, and learn it.
+    let server = Server::start(&settings[..5]).await;
+    let (mut bora, _speaker) = listen_from(&server, "DE").await;
+    bora.wait(|m| m["type"] == "interpreter" && m["state"] == "unavailable")
+        .await;
+    assert!(seen.try_recv().is_err(), "nothing went to the free key");
+}
+
+#[tokio::test]
+async fn keys_can_be_changed_while_people_talk() {
+    let (url, mut seen) = fake_gemini().await;
+    let settings = [
+        ("GEMINI_API_KEY", SPENT),
+        ("OTM_ADMIN_KEY", "test-admin-key"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+    ];
+    let server = Server::start(&settings).await;
+    let ask = |method: reqwest::Method, path: &str, key: &str| {
+        let url = server.url(&format!("/api/admin{path}"));
+        http().request(method, url).bearer_auth(key)
+    };
+    let (get, post) = (reqwest::Method::GET, reqwest::Method::POST);
+    // The master key opens meetings, not this.
+    for key in ["", "wrong", MASTER] {
+        let answer = ask(get.clone(), "", key).send().await.unwrap();
+        assert_eq!(answer.status(), StatusCode::UNAUTHORIZED);
+        let new = json!({ "key": "good-test-key" });
+        let answer = ask(post.clone(), "/keys", key).json(&new).send().await;
+        assert_eq!(answer.unwrap().status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let (mut bora, mut speaker) = listen_from(&server, "TR").await;
+    bora.wait(|m| m["type"] == "interpreter" && m["state"] == "failed")
+        .await;
+    let status = ask(get.clone(), "", "test-admin-key").send().await.unwrap();
+    let status: Value = status.json().await.unwrap();
+    assert_eq!(status["meetings"], json!([2]));
+    assert_eq!(status["keys"][0]["end"], SPENT[SPENT.len() - 4..]);
+    assert_eq!(status["keys"][0]["speech"]["spent"], true);
+    assert!(!status.to_string().contains(SPENT), "keys never come out");
+
+    for (key, expected) in [
+        ("good-test-key", StatusCode::NO_CONTENT),
+        ("good-test-key", StatusCode::CONFLICT),
+        ("one-key,another-key", StatusCode::BAD_REQUEST),
+    ] {
+        let new = ask(post.clone(), "/keys", "test-admin-key").json(&json!({ "key": key }));
+        assert_eq!(new.send().await.unwrap().status(), expected, "{key}");
+    }
+    let gone = format!("/keys/{}", status["keys"][0]["id"].as_str().unwrap());
+    for expected in [StatusCode::NO_CONTENT, StatusCode::NOT_FOUND] {
+        let answer = ask(reqwest::Method::DELETE, &gone, "test-admin-key").send();
+        assert_eq!(answer.await.unwrap().status(), expected);
+    }
+
+    // The same meeting goes on with the new key.
+    for frame in speech() {
+        speaker.0.send(frame).await.unwrap();
+    }
+    bora.wait(|m| m["type"] == "line" && m["translations"]["tr"] == "Günaydın")
+        .await;
+    let mut last = Value::Null;
+    while let Ok(request) = seen.try_recv() {
+        if request["key"].is_string() {
+            last = request["key"].clone();
+        }
+    }
+    assert_eq!(last, "good-test-key");
+
+    // The next start finds the new keys, not the ones from the settings.
+    let data = server.data.to_str().unwrap();
+    let mut settings = settings.to_vec();
+    settings.push(("OTM_DATA_DIR", data));
+    let again = Server::start(&settings).await;
+    let status = http().get(again.url("/api/admin"));
+    let status = status.bearer_auth("test-admin-key").send().await.unwrap();
+    let status: Value = status.json().await.unwrap();
+    assert_eq!(status["keys"].as_array().unwrap().len(), 1);
+    assert_eq!(status["keys"][0]["end"], "-key");
+
+    let closed = Server::start(&[]).await;
+    let answer = http().get(closed.url("/api/admin")).bearer_auth("").send();
+    assert_eq!(answer.await.unwrap().status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_second_meeting_gets_an_interpreter_when_the_first_holds_them_all() {
+    let (url, _seen) = fake_gemini().await;
+    let server = Server::start(&[
+        ("GEMINI_API_KEY", "gemini-test-key"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+        ("OTM_MAX_SESSIONS", "2"),
+    ])
+    .await;
+    let live = |m: &Value| m["type"] == "interpreter" && m["state"] == "live";
+    let first = server.create(json!({})).await;
+    let mut listeners = Vec::new();
+    for lang in ["tr", "es"] {
+        let hello = json!({ "name": lang, "lang": lang });
+        let mut listener = server.join(&first.id, hello).await;
+        listener.wait_for("welcome").await;
+        listeners.push(listener);
+    }
+    let hello = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&first.id, hello).await;
+    for frame in speech() {
+        speaker.0.send(frame).await.unwrap();
+    }
+    for listener in &mut listeners {
+        listener.wait(live).await;
+    }
+    let (mut bora, _speaker) = listen_from(&server, "TR").await;
+    let state = bora
+        .wait(|m| m["type"] == "interpreter" && m["state"] != "connecting" && !m["state"].is_null())
+        .await;
+    assert_eq!(state["state"], "live");
 }
 
 #[tokio::test]
@@ -1881,4 +2083,906 @@ async fn others_learn_once_that_a_connection_is_weak() {
     bora.send(weak(false)).await;
     // The next word about Bora is the change, not the repetition.
     assert_eq!(ada.wait(from_bora).await["weak"], false);
+}
+
+// ---- Strangers, and what goes wrong -----------------------------------------------------------
+
+/// Behind a proxy that says where visitors come from
+const PROXY: (&str, &str) = ("OTM_TRUST_PROXY", "true");
+
+impl Server {
+    /// Somebody at this address and in this country, who may be let in or not.
+    async fn join_from(&self, room: &str, ip: &str, country: &str, hello: Value) -> Socket {
+        let url = format!("ws://{}/api/rooms/{room}/ws", self.addr);
+        let mut request = url.into_client_request().unwrap();
+        let headers = request.headers_mut();
+        headers.insert("x-forwarded-for", ip.parse().unwrap());
+        headers.insert("cf-ipcountry", country.parse().unwrap());
+        let mut socket = Socket(tokio_tungstenite::connect_async(request).await.unwrap().0);
+        let mut hello = hello;
+        hello["type"] = "join".into();
+        socket.send(hello).await;
+        socket
+    }
+}
+
+impl Socket {
+    /// `welcome`, `waiting`, or the reason why not
+    async fn outcome(&mut self) -> String {
+        let kinds = ["welcome", "waiting", "refused"];
+        let first = self
+            .wait(|m| kinds.contains(&m["type"].as_str().unwrap_or("")))
+            .await;
+        let what = first["reason"].as_str().or(first["type"].as_str());
+        what.unwrap().to_string()
+    }
+
+    async fn closes(mut self) {
+        let end = timeout(Duration::from_secs(5), async {
+            while let Some(Ok(message)) = self.0.next().await {
+                if message.is_close() {
+                    break;
+                }
+            }
+        });
+        assert!(end.await.is_ok(), "the connection stayed open");
+    }
+
+    /// Everything that arrives until the server answers a ping
+    async fn until_pong(&mut self) -> Vec<Value> {
+        self.send(json!({ "type": "ping" })).await;
+        let mut seen = Vec::new();
+        loop {
+            if let Message::Text(text) = self.next().await {
+                let value: Value = serde_json::from_str(&text).unwrap();
+                if value["type"] == "pong" {
+                    return seen;
+                }
+                seen.push(value);
+            }
+        }
+    }
+}
+
+fn guest(name: &str, lang: &str) -> Value {
+    json!({ "name": name, "lang": lang })
+}
+
+#[tokio::test]
+async fn an_ai_that_was_removed_or_blocked_hears_nothing_more() {
+    let server = Server::start(&[]).await;
+    let room = server.create(json!({})).await;
+    let host = json!({ "name": "Ada", "lang": "en", "hostKey": room.host_key });
+    let (mut ada, _) = seated(&server, &room.id, host).await;
+    ada.send(json!({ "type": "agentKey" })).await;
+    let key = ada.wait_for("agentKey").await["key"].clone();
+    let key = key.as_str().unwrap();
+    let bot = async |name: &str, key: &str| {
+        let mut bot = server.socket("/api/bot").await;
+        bot.send(json!({ "type": "join", "room": room.id, "name": name, "token": key }))
+            .await;
+        let id = bot.wait_for("joined").await["id"].clone();
+        (bot, id)
+    };
+    let (mut first, first_id) = bot("First", key).await;
+    let (mut second, second_id) = bot("Second", key).await;
+    let (third, _) = bot("Third", key).await;
+    let (mut trusted, _) = bot("Trusted", MASTER).await;
+
+    let mcp = Mcp::open(&server, key).await;
+    let arguments = json!({ "meeting_id": room.id, "name": "Scribe" });
+    let joined = mcp.call("join_meeting", arguments).await.unwrap();
+    let agent = &joined["agent_id"];
+    let scribe = ada
+        .wait(|m| m["type"] == "person" && m["name"] == "Scribe")
+        .await;
+
+    // It waits for the next words while the host removes it.
+    let listen = |after: &Value| json!({ "agent_id": agent, "after": after, "wait_seconds": 8 });
+    let waiting = mcp.call("listen", listen(&joined["seq"]));
+    let remove = async {
+        sleep(Duration::from_millis(300)).await;
+        ada.send(json!({ "type": "remove", "id": scribe["id"] }))
+            .await;
+        ada.send(json!({ "type": "chat", "text": "secret one" }))
+            .await;
+    };
+    let begun = std::time::Instant::now();
+    let (heard, ()) = tokio::join!(waiting, remove);
+    assert!(begun.elapsed() < Duration::from_secs(4), "it need not wait");
+    assert!(!format!("{heard:?}").contains("secret"), "{heard:?}");
+    let heard = mcp.call("listen", listen(&json!(0))).await.unwrap_err();
+    assert!(heard.contains("no longer in this meeting"), "{heard}");
+    let arguments = json!({ "agent_id": agent, "text": "I am back" });
+    assert!(mcp.call("send_chat", arguments).await.is_err());
+
+    // Removing a bot ends its connection, and the others stay.
+    ada.send(json!({ "type": "remove", "id": first_id })).await;
+    ada.send(json!({ "type": "chat", "text": "secret two" }))
+        .await;
+    let next = first
+        .wait(|m| m["type"] == "error" || m["text"] == "secret two")
+        .await;
+    assert_eq!(next["error"], "removed");
+    first.closes().await;
+    second.wait(|m| m["text"] == "secret two").await;
+
+    // Blocking one makes the keys useless, also for whoever came in with them before.
+    ada.send(json!({ "type": "remove", "id": second_id, "block": true }))
+        .await;
+    ada.send(json!({ "type": "chat", "text": "secret three" }))
+        .await;
+    for mut bot in [second, third] {
+        let next = bot
+            .wait(|m| m["type"] == "error" || m["text"] == "secret three")
+            .await;
+        assert_eq!(next["error"], "blocked");
+        bot.closes().await;
+    }
+    // The key of the server does not belong to this meeting.
+    trusted.wait(|m| m["text"] == "secret three").await;
+}
+
+/// Gemini whose connections for one language break on command.
+async fn breaking_gemini() -> (
+    String,
+    tokio::sync::broadcast::Sender<&'static str>,
+    mpsc::UnboundedReceiver<Value>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let (cut, _) = tokio::sync::broadcast::channel(16);
+    let (seen, seen_rx) = mpsc::unbounded_channel();
+    let cuts = cut.clone();
+    tokio::spawn(async move {
+        while let Ok((stream, _)) = listener.accept().await {
+            let (mut cut, seen) = (cuts.subscribe(), seen.clone());
+            tokio::spawn(async move {
+                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+                let mut lang = Value::Null;
+                loop {
+                    tokio::select! {
+                        message = socket.next() => {
+                            let Some(Ok(Message::Text(text))) = message else { break };
+                            let value: Value = serde_json::from_str(&text).unwrap();
+                            let config = &value["setup"]["generationConfig"]["translationConfig"];
+                            let audio = value["realtimeInput"]["audio"]["data"].as_str();
+                            let audio = audio.or(value["audio"].as_str());
+                            let reply = if config.is_object() {
+                                lang = config["targetLanguageCode"].clone();
+                                json!({ "setupComplete": {} })
+                            } else if value["type"] == "session.update" {
+                                json!({ "type": "session.updated" })
+                            } else {
+                                let length = audio.map_or(0, |a| a.len() / 4 * 3);
+                                let _ = seen.send(json!({ "lang": lang, "bytes": length }));
+                                continue;
+                            };
+                            socket.send(Message::text(reply.to_string())).await.unwrap();
+                        }
+                        who = cut.recv() => if lang == who.unwrap() { break },
+                    }
+                }
+            });
+        }
+    });
+    (url, cut, seen_rx)
+}
+
+async fn talk(speaker: &mut Socket) {
+    for frame in speech() {
+        speaker.0.send(frame).await.unwrap();
+    }
+}
+
+fn interpreter(state: &'static str) -> impl Fn(&Value) -> bool {
+    move |m| m["type"] == "interpreter" && m["state"] == state
+}
+
+#[tokio::test]
+async fn an_interpreter_comes_back_after_every_key_had_trouble() {
+    let (url, cut, _seen) = breaking_gemini().await;
+    let server = Server::start(&[
+        ("GEMINI_API_KEY", "key-one,key-two"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+    ])
+    .await;
+    let room = server.create(json!({})).await;
+    let (mut es, _) = seated(&server, &room.id, guest("Es", "es")).await;
+    let (mut tr, _) = seated(&server, &room.id, guest("Tr", "tr")).await;
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    es.wait(interpreter("live")).await;
+    tr.wait(interpreter("live")).await;
+    // In a pause, first the one key breaks and then the other.
+    sleep(Duration::from_millis(3200)).await;
+    for lang in ["es", "tr"] {
+        cut.send(lang).unwrap();
+        sleep(Duration::from_millis(200)).await;
+    }
+    talk(&mut speaker).await;
+    let state = es
+        .wait(|m| m["type"] == "interpreter" && m["state"] != "live" && m["state"] != "connecting")
+        .await;
+    assert_eq!(state["state"], "failed");
+    sleep(Duration::from_secs(4)).await;
+    talk(&mut speaker).await;
+    es.wait(interpreter("live")).await;
+    tr.wait(interpreter("live")).await;
+}
+
+/// A text model that counts how often it is asked, and keeps the last request.
+async fn counting_text() -> (String, Asked) {
+    use axum::{Json, Router, http::HeaderMap, routing::post};
+    let asked = Asked::default();
+    let count = asked.clone();
+    let answer = move |headers: HeaderMap, body: String| {
+        let key = headers.get("x-goog-api-key");
+        let key = key.map_or("", |k| k.to_str().unwrap()).to_string();
+        count.lock().unwrap().push((key, body));
+        async {
+            let gemini = json!([{ "type": "model_output", "content": [{ "type": "text", "text": "Hello" }] }]);
+            let openai = json!([{ "message": { "content": "Hello" } }]);
+            Json(json!({ "choices": openai, "steps": gemini }))
+        }
+    };
+    let app = Router::new()
+        .route("/chat/completions", post(answer.clone()))
+        .route("/v1beta/interactions", post(answer));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, asked)
+}
+
+#[tokio::test]
+async fn one_visitor_cannot_use_up_the_text_model() {
+    let (url, asked) = counting_text().await;
+    let server = Server::start(&[("OTM_TEXT_URL", &url), PROXY]).await;
+    let languages = [
+        "en", "tr", "es", "de", "fr", "it", "pt-BR", "ru", "ja", "ko", "ar", "hi", "nl", "pl",
+        "sv", "uk", "cs", "ro", "el", "da",
+    ];
+    let mut most = 0;
+    // A second meeting does not help.
+    for _ in 0..2 {
+        let room = server.create(json!({})).await;
+        let mut tabs = Vec::new();
+        for lang in languages {
+            let hello = guest(lang, lang);
+            let mut tab = server
+                .join_from(&room.id, "198.51.100.1", "TR", hello)
+                .await;
+            assert_eq!(tab.outcome().await, "welcome");
+            tabs.push(tab);
+        }
+        for tab in &mut tabs {
+            for n in 0..10 {
+                tab.send(json!({ "type": "chat", "text": format!("Number {n}") }))
+                    .await;
+            }
+        }
+        // Everything arrives, also what nobody translated.
+        for _ in 0..200 {
+            tabs[0]
+                .wait(|m| m["type"] == "chat" && m["translations"] == json!({}))
+                .await;
+        }
+        sleep(Duration::from_secs(1)).await;
+        most = asked.lock().unwrap().len();
+        // What is left fills up again slowly.
+        assert!((200..400).contains(&most), "{most}");
+    }
+
+    // Somebody else notices nothing. Each language is asked for once, however many read it.
+    let room = server.create(json!({})).await;
+    let mut people = Vec::new();
+    for lang in ["en", "tr", "tr", "de"] {
+        let hello = guest(lang, lang);
+        let mut person = server.join_from(&room.id, "203.0.113.9", "TR", hello).await;
+        assert_eq!(person.outcome().await, "welcome");
+        people.push(person);
+    }
+    people[0]
+        .send(json!({ "type": "chat", "text": "Good morning" }))
+        .await;
+    people[1]
+        .wait(|m| m["translations"].as_object().is_some_and(|t| t.len() == 2))
+        .await;
+    sleep(Duration::from_millis(300)).await;
+    assert_eq!(asked.lock().unwrap().len(), most + 2);
+}
+
+#[tokio::test]
+async fn notes_have_their_limits() {
+    let (url, asked) = counting_text().await;
+    let server = Server::start(&[("OTM_TEXT_URL", &url)]).await;
+    let room = server.create(json!({})).await;
+    let (mut ada, _) = seated(&server, &room.id, guest("Ada", "en")).await;
+    let (mut bora, _) = seated(&server, &room.id, guest("Bora", "en")).await;
+    for person in [&mut ada, &mut bora] {
+        for n in 0..20 {
+            let text = format!("{n:04}{}", "x".repeat(3990));
+            person.send(json!({ "type": "chat", "text": text })).await;
+        }
+        person.until_pong().await;
+    }
+    ada.send(json!({ "type": "notes" })).await;
+    assert_eq!(ada.wait_for("notes").await["text"], "Hello");
+    let (_, body) = asked.lock().unwrap().last().unwrap().clone();
+    assert!(body.len() < 70_000, "{}", body.len());
+    assert!(body.contains("0019xxx"), "the newest words count");
+    assert!(body.find("0018xxx") < body.find("0019xxx"), "in order");
+    bora.send(json!({ "type": "notes" })).await;
+    assert_eq!(bora.wait_for("notes").await["error"], "busy");
+}
+
+#[tokio::test]
+async fn a_flood_ends_only_the_connection_it_comes_from() {
+    let server = Server::start(&[]).await;
+    let room = server.create(json!({})).await;
+    let host = json!({ "name": "Ada", "lang": "en", "hostKey": room.host_key });
+    let (mut ada, _) = seated(&server, &room.id, host).await;
+    let (mut eve, _) = seated(&server, &room.id, guest("Eve", "en")).await;
+
+    // Somebody who taps too often is not thrown out. The others just see less of it.
+    for _ in 0..60 {
+        eve.send(json!({ "type": "react", "emoji": "x" })).await;
+        eve.send(json!({ "type": "hand", "up": true })).await;
+    }
+    let echo = eve.until_pong().await;
+    let reactions = echo.iter().filter(|m| m["type"] == "reaction").count();
+    assert!((5..40).contains(&reactions), "{reactions}");
+    let raised = echo.iter().filter(|m| m["hand"] == true).count();
+    assert!((5..40).contains(&raised), "{raised}");
+
+    let (mut tx, rx) = eve.0.split();
+    let end = tokio::spawn(rx.for_each(|_| async {}));
+    for _ in 0..300_000 {
+        let flood = Message::text(r#"{"type":"captions","on":true}"#);
+        if tx.feed(flood).await.is_err() {
+            break;
+        }
+    }
+    let _ = tx.flush().await;
+    let end = timeout(Duration::from_secs(5), end).await;
+    assert!(end.is_ok(), "the flood goes on");
+    ada.until_pong().await;
+}
+
+#[tokio::test]
+async fn a_large_meeting_may_arrive_all_at_once() {
+    let server = Server::start(&[]).await;
+    let room = server.create(json!({})).await;
+    let (mut ada, _) = seated(&server, &room.id, guest("Ada", "en")).await;
+    // About what a browser sends while a full meeting settles.
+    for n in 0..30 {
+        let candidate = format!("candidate:{n} 1 udp 1 203.0.113.9 {} typ host", 4000 + n);
+        ada.send(json!({ "type": "candidate", "candidate": candidate }))
+            .await;
+        let want: Vec<_> = (0..50).map(|id| json!([id, "low"])).collect();
+        ada.send(json!({ "type": "view", "want": want })).await;
+        ada.send(shows(n % 2 == 0, false)).await;
+    }
+    let sdp = "v=0\r\n".repeat(20_000);
+    ada.send(json!({ "type": "answer", "sdp": sdp })).await;
+    ada.until_pong().await;
+}
+
+#[tokio::test]
+async fn one_ipv6_network_counts_as_one_visitor() {
+    let server = Server::start(&[PROXY]).await;
+    let create = async |ip: &str, key: &str| {
+        let request = http().post(server.url("/api/rooms")).bearer_auth(key);
+        let request = request.header("x-forwarded-for", ip).json(&json!({}));
+        request.send().await.unwrap().status()
+    };
+    for n in 0..30 {
+        let ip = format!("2001:db8:1:1:{n}::1");
+        assert_eq!(create(&ip, "").await, StatusCode::CREATED);
+    }
+    let too_many = StatusCode::TOO_MANY_REQUESTS;
+    assert_eq!(create("2001:db8:1:1:ffff::9", "").await, too_many);
+    assert_eq!(create("2001:db8:1:2::1", "").await, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn words_from_such_a_country_never_reach_a_free_key_later() {
+    let (url, asked) = counting_text().await;
+    let server = Server::start(&[
+        ("OTM_TEXT", "gemini"),
+        ("OTM_TEXT_URL", &url),
+        ("OTM_TEXT_KEY", "free-test-key"),
+        ("OTM_PAID_ONLY_IN", "EEA"),
+        PROXY,
+    ])
+    .await;
+    let room = server.create(json!({})).await;
+    let arrive = async |country: &str| {
+        let hello = guest(country, "tr");
+        let mut person = server
+            .join_from(&room.id, "203.0.113.1", country, hello)
+            .await;
+        assert_eq!(person.outcome().await, "welcome");
+        person
+    };
+    let mut bora = arrive("TR").await;
+    let mut hans = arrive("DE").await;
+    hans.send(json!({ "type": "chat", "text": "private words" }))
+        .await;
+    bora.wait_for("chat").await;
+    hans.send(json!({ "type": "leave" })).await;
+    bora.wait_for("left").await;
+    bora.send(json!({ "type": "notes" })).await;
+    assert_eq!(bora.wait_for("notes").await["error"], "failed");
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn hosts_get_into_a_full_meeting_past_everybody_at_the_door() {
+    let server = Server::start(&[("OTM_MAX_PARTICIPANTS", "2"), PROXY]).await;
+    let room = server.create(json!({ "lobby": true })).await;
+    let host = json!({ "name": "Ada", "lang": "en", "hostKey": room.host_key });
+    let mut door = Vec::new();
+    for n in 0..20 {
+        let hello = guest(&format!("Guest {n}"), "en");
+        let mut knock = server
+            .join_from(&room.id, "198.51.100.1", "TR", hello)
+            .await;
+        assert_eq!(knock.outcome().await, "waiting");
+        door.push(knock);
+    }
+    // One visitor does not fill the door.
+    let hello = || guest("Bora", "en");
+    let mut more = server
+        .join_from(&room.id, "198.51.100.1", "TR", hello())
+        .await;
+    assert_eq!(more.outcome().await, "full");
+    let mut bora = server
+        .join_from(&room.id, "203.0.113.9", "TR", hello())
+        .await;
+    assert_eq!(bora.outcome().await, "waiting");
+
+    let mut ada = server.join(&room.id, host.clone()).await;
+    let welcome = ada.wait_for("welcome").await;
+    let admit = |n: usize| {
+        let id = &welcome["knocking"][n]["id"];
+        json!({ "type": "admit", "id": id, "ok": true })
+    };
+    ada.send(admit(0)).await;
+    door[0].wait_for("welcome").await;
+    // Two people are in the meeting now, and that is all it holds.
+    let mut late = server.join_from(&room.id, "192.0.2.7", "TR", hello()).await;
+    assert_eq!(late.outcome().await, "full");
+    ada.send(admit(1)).await;
+    assert_eq!(door[1].wait_for("refused").await["reason"], "full");
+    // Except for a host who lost the connection and comes back with another browser.
+    seated(&server, &room.id, host).await;
+}
+
+#[tokio::test]
+async fn wrong_passwords_lock_out_only_who_guesses() {
+    let server = Server::start(&[PROXY]).await;
+    let room = server.create(json!({ "password": "right" })).await;
+    let attempt = async |ip: &str, password: &str| {
+        let hello = json!({ "name": "Eve", "lang": "en", "password": password });
+        let mut eve = server.join_from(&room.id, ip, "TR", hello).await;
+        eve.outcome().await
+    };
+    for n in 0..20 {
+        let ip = format!("2001:db8:1:1::{n}");
+        assert_eq!(attempt(&ip, "wrong").await, "password");
+    }
+    assert_eq!(attempt("2001:db8:1:1::99", "right").await, "tooManyTries");
+    assert_eq!(attempt("203.0.113.9", "right").await, "welcome");
+}
+
+#[tokio::test]
+async fn a_pause_is_not_lost_while_the_interpreter_connects() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let server = Server::start(&[("OTM_SPEECH", "bridge"), ("OTM_SPEECH_URL", &url)]).await;
+    let (_bora, _speaker) = listen_from(&server, "TR").await;
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut provider = tokio_tungstenite::accept_async(stream).await.unwrap();
+    // By then the speaker has been silent for long enough.
+    sleep(Duration::from_millis(3500)).await;
+    let ready = json!({ "type": "ready" }).to_string();
+    provider.send(Message::text(ready)).await.unwrap();
+    let mut audio = 0;
+    let pause = timeout(Duration::from_secs(2), async {
+        while let Some(Ok(message)) = provider.next().await {
+            match message {
+                Message::Binary(data) => audio += data.len(),
+                Message::Text(text) if text.contains("pause") => return audio,
+                _ => {}
+            }
+        }
+        0
+    });
+    let before = pause.await.expect("no pause came");
+    assert!(before > 10_000, "all words come first: {before}");
+}
+
+#[tokio::test]
+async fn new_keys_do_not_garble_who_speaks() {
+    let (url, _cut, mut seen) = breaking_gemini().await;
+    let settings = [
+        ("OPENAI_API_KEY", "openai-test-key"),
+        ("OTM_ADMIN_KEY", "test-admin-key"),
+        ("OTM_SPEECH_URL", url.as_str()),
+        ("OTM_TEXT", "none"),
+    ];
+    let server = Server::start(&settings).await;
+    let room = server.create(json!({})).await;
+    let (mut bora, _) = seated(&server, &room.id, guest("Bora", "tr")).await;
+    let ears = json!({ "name": "Ears", "listen": true });
+    let mut ears = server.bot(&room.id, ears).await;
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    bora.wait(interpreter("live")).await;
+    sleep(Duration::from_secs(4)).await;
+    while seen.try_recv().is_ok() {}
+    let add = http()
+        .post(server.url("/api/admin/keys"))
+        .bearer_auth("test-admin-key")
+        .json(&json!({ "key": "gemini-test-key" }));
+    assert_eq!(add.send().await.unwrap().status(), StatusCode::NO_CONTENT);
+
+    // OpenAI takes 24 kHz and Gemini 16 kHz.
+    while timeout(Duration::from_millis(200), ears.0.next())
+        .await
+        .is_ok()
+    {}
+    talk(&mut speaker).await;
+    let mut bytes = 0;
+    while let Ok(Some(audio)) = timeout(Duration::from_secs(4), seen.recv()).await {
+        assert_eq!(audio["lang"], "tr", "Gemini has it");
+        bytes += audio["bytes"].as_u64().unwrap();
+    }
+    assert!((14_000..20_000).contains(&bytes), "{bytes}");
+    // Bots were told one rate when they came, so that one stays.
+    let mut heard = 0;
+    while let Ok(Some(Ok(message))) = timeout(Duration::from_millis(300), ears.0.next()).await {
+        if let Message::Binary(data) = message {
+            heard += data.len() - 4;
+        }
+    }
+    assert!((22_000..28_000).contains(&heard), "{heard}");
+}
+
+#[tokio::test]
+async fn whoever_comes_later_learns_who_is_interpreted() {
+    let (url, _seen) = fake_gemini().await;
+    let server = Server::start(&[
+        ("GEMINI_API_KEY", "gemini-test-key"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+    ])
+    .await;
+    let room = server.create(json!({})).await;
+    let (mut bora, _) = seated(&server, &room.id, guest("Bora", "tr")).await;
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    bora.wait(interpreter("live")).await;
+
+    let (mut can, _) = seated(&server, &room.id, guest("Can", "tr")).await;
+    let state = can.wait_for("interpreter").await;
+    assert_eq!(state["state"], "live");
+    assert_eq!(state["speaker"], 2);
+    let (mut dora, _) = seated(&server, &room.id, guest("Dora", "en")).await;
+    let speaks = |lang: &str| json!({ "type": "language", "lang": lang, "interpret": true });
+    dora.send(speaks("tr")).await;
+    assert_eq!(dora.wait_for("interpreter").await["state"], "live");
+}
+
+#[tokio::test]
+async fn a_page_that_closes_holds_its_seat_for_a_short_while() {
+    let server = Server::start(&[]).await;
+    let room = server.create(json!({})).await;
+    let host = json!({ "name": "Ada", "lang": "en", "hostKey": room.host_key });
+    let (mut ada, _) = seated(&server, &room.id, host).await;
+    let mut bora = server.join(&room.id, guest("Bora", "en")).await;
+    let welcome = bora.wait_for("welcome").await;
+    let id = &welcome["id"];
+    let away = |on: bool| {
+        let id = id.clone();
+        move |m: &Value| m["type"] == "person" && m["id"] == id && m["away"] == on
+    };
+    bora.send(json!({ "type": "away" })).await;
+    ada.wait(away(true)).await;
+    // The old page has nothing to say any more.
+    let _ = bora.0.send(Message::text(r#"{"type":"leave"}"#)).await;
+    bora.closes().await;
+
+    let mut hello = guest("Bora", "en");
+    hello["resume"] = welcome["resume"].clone();
+    let mut again = server.join(&room.id, hello).await;
+    assert_eq!(again.wait_for("welcome").await["id"], *id);
+    ada.wait(away(false)).await;
+
+    again.send(json!({ "type": "away" })).await;
+    ada.wait(away(true)).await;
+    drop(again);
+    let begun = std::time::Instant::now();
+    sleep(Duration::from_secs(8)).await;
+    for message in ada.until_pong().await {
+        assert_ne!(message["type"], "left", "too soon for a slow page");
+    }
+    ada.wait(|m| m["type"] == "left" && m["id"] == *id).await;
+    assert!(begun.elapsed() < Duration::from_secs(13));
+}
+
+#[tokio::test]
+async fn only_pages_that_exist_are_found() {
+    let server = Server::start(&[]).await;
+    let page = async |path: &str| {
+        let page = http().get(server.url(path)).send().await.unwrap();
+        let hidden = page.headers().get("x-robots-tag").cloned();
+        let hidden = hidden.is_some_and(|v| v == "noindex");
+        let status = page.status().as_u16();
+        let html = page.text().await.unwrap().contains("<html");
+        (status, html, hidden)
+    };
+    assert_eq!(page("/").await, (200, true, false));
+    assert_eq!(page("/?lang=tr").await, (200, true, false));
+    assert_eq!(page("/r/abc-defg-hij").await, (200, true, true));
+    assert_eq!(page("/r/ABC-defg-hij/?embed=1").await, (200, true, true));
+    assert_eq!(page("/favicon.svg").await, (200, false, false));
+    // People who mistyped an address still get a page that says so.
+    for missing in ["/r/", "/r/abc", "/r/abc-defg-hij/more", "/wp-login.php"] {
+        let (status, html, _) = page(missing).await;
+        assert_eq!((status, html), (404, true), "{missing}");
+    }
+    assert_eq!(page("/assets/gone.js").await, (404, false, false));
+}
+
+#[tokio::test]
+async fn pages_introduce_themselves_to_who_does_not_run_them() {
+    let server = Server::start(&[("OTM_TRUST_PROXY", "true")]).await;
+    let text = async |path: &str| {
+        let request = http()
+            .get(server.url(path))
+            .header("host", "meet.example.com");
+        let request = request.header("x-forwarded-proto", "https");
+        request.send().await.unwrap().text().await.unwrap()
+    };
+    let start = text("/").await;
+    assert!(
+        start.contains(r#"content="https://meet.example.com/social.jpg""#),
+        "{start}"
+    );
+    assert!(start.contains("application/ld+json") && start.contains("<noscript>"));
+    // Whoever sees a link in a chat learns no more than that it is a meeting.
+    let room = text("/r/abc-defg-hij").await;
+    assert!(room.contains("Join the meeting") && !room.contains("ld+json"));
+    assert!(
+        text("/robots.txt")
+            .await
+            .contains("Sitemap: https://meet.example.com/sitemap.xml")
+    );
+    assert!(
+        text("/sitemap.xml")
+            .await
+            .contains("<loc>https://meet.example.com/</loc>")
+    );
+    let llms = text("/llms.txt").await;
+    assert!(
+        llms.starts_with("# Open Translate Meet\n")
+            && llms.contains("https://meet.example.com/mcp")
+    );
+}
+
+#[tokio::test]
+async fn rooms_for_later_are_made_with_a_key() {
+    let create = async |server: &Server, options: Value, key: Option<&str>| {
+        let mut request = http().post(server.url("/api/rooms")).json(&options);
+        if let Some(key) = key {
+            request = request.bearer_auth(key);
+        }
+        let room: Value = request.send().await.unwrap().json().await.unwrap();
+        room["id"].as_str().map(String::from)
+    };
+    // What the server remembers about each of them, once it says so about the last one
+    let lasts = async |server: &Server, rooms: &[&String], expected: &[bool]| {
+        let mut found = Vec::new();
+        for _ in 0..100 {
+            let file = std::fs::read_to_string(server.data.join("rooms.json"));
+            let file: Value = serde_json::from_str(&file.unwrap_or_default()).unwrap_or_default();
+            let all = file.as_array().cloned().unwrap_or_default();
+            let of = |id: &&String| all.iter().find(|r| r["id"] == **id)?["lasts"].as_bool();
+            found = rooms.iter().map(of).collect();
+            if found.iter().flatten().eq(expected) {
+                return;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{found:?}");
+    };
+
+    let open = Server::start(&[]).await;
+    let empty = create(&open, json!({}), None).await.unwrap();
+    let wrong = create(&open, json!({}), Some("wrong")).await.unwrap();
+    let used = create(&open, json!({}), None).await.unwrap();
+    let later = create(&open, json!({}), Some(MASTER)).await.unwrap();
+    let (_ada, _) = seated(&open, &used, guest("Ada", "en")).await;
+    let rooms = [&empty, &wrong, &used, &later];
+    lasts(&open, &rooms, &[false, false, true, true]).await;
+
+    let closed = Server::start(&[("OTM_CREATE_KEY", "passphrase")]).await;
+    assert_eq!(create(&closed, json!({}), None).await, None);
+    let passphrase = json!({ "createKey": "passphrase" });
+    let guest = create(&closed, passphrase, None).await.unwrap();
+    let backend = create(&closed, json!({}), Some(MASTER)).await.unwrap();
+    lasts(&closed, &[&guest, &backend], &[true, true]).await;
+}
+
+/// What the next new connection tells the model about words, if it says anything
+async fn instructions(seen: &mut mpsc::UnboundedReceiver<Value>) -> String {
+    loop {
+        let message = timeout(Duration::from_secs(10), seen.recv()).await;
+        let message = message.expect("no new connection").unwrap();
+        if let Some(setup) = message.get("setup") {
+            let text = setup["systemInstruction"]["parts"][0]["text"].as_str();
+            return text.unwrap_or_default().to_string();
+        }
+    }
+}
+
+#[tokio::test]
+async fn names_and_terms_reach_the_interpreter() {
+    let (url, mut seen) = fake_gemini().await;
+    let server = Server::start(&[
+        ("GEMINI_API_KEY", "gemini-test-key"),
+        ("OTM_SPEECH_URL", &url),
+        ("OTM_TEXT_URL", "http://127.0.0.1:9"),
+        ("OTM_GLOSSARY", "Acme Cloud, Webioo = not this"),
+    ])
+    .await;
+    let terms = "Webioo\npipeline = es: canalización\npipeline = tr: dağıtım hattı";
+    let room = server.create(json!({ "glossary": terms })).await;
+    let hello = json!({ "name": "Ada", "lang": "en", "hostKey": room.host_key });
+    let mut ada = server.join(&room.id, hello).await;
+    assert_eq!(ada.wait_for("welcome").await["glossary"], terms);
+    let mut bora = server.join(&room.id, guest("Bora", "tr")).await;
+    assert_eq!(bora.wait_for("welcome").await["glossary"], "");
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    bora.wait(interpreter("live")).await;
+    let told = instructions(&mut seen).await;
+    for word in ["Webioo", "Acme Cloud", "dağıtım hattı", "Bora", "Speaker"] {
+        assert!(told.contains(&format!("\"{word}\"")), "{word} in {told}");
+    }
+    for word in ["canalización", "not this"] {
+        assert!(!told.contains(word), "{word} in {told}");
+    }
+
+    // Guests cannot change it, and who comes and goes interrupts nobody.
+    bora.send(json!({ "type": "glossary", "text": "nonsense" }))
+        .await;
+    bora.until_pong().await;
+    let (_cem, _) = seated(&server, &room.id, guest("Cem", "tr")).await;
+    // A pause is over after 2.5 seconds, and the last words get 4 more.
+    sleep(Duration::from_millis(7500)).await;
+    talk(&mut speaker).await;
+    sleep(Duration::from_millis(500)).await;
+    assert!(seen.try_recv().is_err(), "the same interpreter goes on");
+
+    // A change comes with the next sentence.
+    ada.send(json!({ "type": "glossary", "text": " str0m \n\n" }))
+        .await;
+    assert_eq!(ada.wait_for("glossary").await["text"], "str0m");
+    sleep(Duration::from_millis(1000)).await;
+    assert!(seen.try_recv().is_err(), "the sentence is finished first");
+    sleep(Duration::from_millis(6500)).await;
+    talk(&mut speaker).await;
+    let told = instructions(&mut seen).await;
+    for word in ["str0m", "Acme Cloud", "Cem", "not this"] {
+        assert!(told.contains(&format!("\"{word}\"")), "{word} in {told}");
+    }
+    assert!(!told.contains("dağıtım"), "{told}");
+    let heard = bora.until_pong().await;
+    assert!(heard.iter().all(|m| m["type"] != "glossary"), "only hosts");
+}
+
+#[tokio::test]
+async fn names_and_terms_stay_with_the_room() {
+    let server = Server::start(&[]).await;
+    let long = vec!["term"; 101].join("s\n");
+    let (right, wrong) = (
+        "Öcel\nstr0m = str zero m",
+        json!({ "glossary": "x".repeat(201) }),
+    );
+    for (body, expected) in [
+        (&wrong, StatusCode::BAD_REQUEST),
+        (&json!({ "glossary": long }), StatusCode::CREATED),
+    ] {
+        let request = http().post(server.url("/api/rooms")).json(body);
+        assert_eq!(request.send().await.unwrap().status(), expected);
+    }
+    let mcp = Mcp::open(&server, MASTER).await;
+    assert!(mcp.call("create_meeting", wrong).await.is_err());
+    let made = mcp.call("create_meeting", json!({ "glossary": right }));
+    let made = made.await.unwrap();
+    let id = made["meeting_id"].as_str().unwrap();
+    let path = made["host_path"].as_str().unwrap();
+    let key = path.split_once("#host=").unwrap().1;
+    let host = json!({ "name": "Ada", "lang": "en", "hostKey": key });
+
+    let mut ada = server.join(id, host.clone()).await;
+    assert_eq!(ada.wait_for("welcome").await["glossary"], right);
+    // A co-host gets it as well, and can change it.
+    let (mut bora, number) = seated(&server, id, guest("Bora", "tr")).await;
+    ada.send(json!({ "type": "promote", "id": number, "on": true }))
+        .await;
+    assert_eq!(bora.wait_for("glossary").await["text"], right);
+    bora.send(json!({ "type": "glossary", "text": "Webioo" }))
+        .await;
+    assert_eq!(ada.wait_for("glossary").await["text"], "Webioo");
+
+    sleep(Duration::from_millis(1500)).await;
+    let data = server.data.to_str().unwrap();
+    let again = Server::start(&[("OTM_DATA_DIR", data)]).await;
+    let mut ada = again.join(id, host).await;
+    assert_eq!(ada.wait_for("welcome").await["glossary"], "Webioo");
+}
+
+#[tokio::test]
+async fn names_and_terms_reach_chat_notes_and_other_providers() {
+    let (url, asked) = counting_text().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let speech = format!("ws://{}", listener.local_addr().unwrap());
+    let file = std::env::temp_dir().join(format!("otm-terms-{}.txt", free_port()));
+    std::fs::write(&file, "\u{feff}str0m\r\nsprint = tr: koşu, hızlı\r\n").unwrap();
+    let server = Server::start(&[
+        ("OTM_TEXT_URL", &url),
+        ("OTM_SPEECH", "bridge"),
+        ("OTM_SPEECH_URL", &speech),
+        ("OTM_GLOSSARY_FILE", file.to_str().unwrap()),
+    ])
+    .await;
+    std::fs::remove_file(&file).unwrap();
+    let room = server.create(json!({ "glossary": "Webioo" })).await;
+    let (mut bora, _) = seated(&server, &room.id, guest("Bora", "tr")).await;
+    let (mut ada, _) = seated(&server, &room.id, guest("Ada", "en")).await;
+    ada.send(json!({ "type": "chat", "text": "The SPRINT of Ada begins" }))
+        .await;
+    bora.wait(|m| m["translations"]["tr"] == "Hello").await;
+    // Each word costs, so a message only takes along what is in it.
+    let system = |body: &str| -> String {
+        let body: Value = serde_json::from_str(body).unwrap();
+        body["messages"][0]["content"].as_str().unwrap().into()
+    };
+    let told = system(&asked.lock().unwrap().last().unwrap().1);
+    assert!(told.contains("\"sprint\"") && told.contains("\"koşu, hızlı\""));
+    assert!(told.contains("\"Ada\"") && !told.contains("\"Bora\""));
+    assert!(!told.contains("Webioo") && !told.contains("str0m"));
+
+    bora.send(json!({ "type": "notes" })).await;
+    assert_eq!(bora.wait_for("notes").await["text"], "Hello");
+    let told = system(&asked.lock().unwrap().last().unwrap().1);
+    for word in ["Webioo", "str0m", "sprint", "koşu, hızlı", "Bora"] {
+        assert!(told.contains(&format!("\"{word}\"")), "{word} in {told}");
+    }
+
+    let speaker = json!({ "name": "Speaker", "language": "en" });
+    let mut speaker = server.bot(&room.id, speaker).await;
+    talk(&mut speaker).await;
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut adapter = tokio_tungstenite::accept_async(stream).await.unwrap();
+    let start = adapter.next().await.unwrap().unwrap();
+    let start: Value = serde_json::from_str(start.to_text().unwrap()).unwrap();
+    assert_eq!(start["target"], "tr");
+    let terms = json!([
+        { "term": "Webioo" },
+        { "term": "str0m" },
+        { "term": "sprint", "translation": "koşu, hızlı" }
+    ]);
+    assert_eq!(start["glossary"], terms);
+    assert_eq!(start["names"], json!(["Bora", "Ada", "Speaker"]));
 }

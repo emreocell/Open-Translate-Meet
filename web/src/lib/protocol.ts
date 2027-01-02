@@ -6,7 +6,7 @@ export type Track = 'mic' | 'camera' | 'screen' | 'screenAudio' | 'interpreter'
 export type Role = 'host' | 'cohost' | 'guest' | 'agent'
 /** What guests need permission for */
 export type Power = 'mic' | 'camera' | 'screen' | 'chat'
-export type Allowed = Record<Power, boolean>
+export type Allowed = Record<Power | 'files', boolean>
 /** One picture: somebody's camera or their shared screen */
 export interface Spot {
   id: PeerId
@@ -18,7 +18,7 @@ export interface Blocked {
   name: string
 }
 export type Quality = 'off' | 'low' | 'medium' | 'high'
-export type InterpreterState = 'connecting' | 'live' | 'failed' | 'busy'
+export type InterpreterState = 'connecting' | 'live' | 'failed' | 'busy' | 'unavailable'
 export type Refusal =
   | 'notFound'
   | 'locked'
@@ -75,6 +75,17 @@ export interface Chat {
   text: string
   lang: string
   translations: Record<string, string>
+  file?: SentFile
+}
+
+export interface SentFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+  /** Of a picture */
+  width?: number
+  height?: number
 }
 
 export interface Slot {
@@ -100,6 +111,18 @@ export interface Features {
   speech: boolean
   transcripts: boolean
   text: boolean
+  /** Whether this server can send mails */
+  mail: boolean
+  /** The largest file somebody can send, in bytes. 0 when this server takes none */
+  files: number
+}
+
+/** Whether this person gets the meeting by mail. Nobody else sees it */
+export interface MailState {
+  /** `code` while a code is on its way to the address */
+  state: 'off' | 'code' | 'on'
+  address: string | null
+  error: 'address' | 'busy' | 'full' | 'wrong' | 'expired' | null
 }
 
 export interface Knock {
@@ -117,13 +140,18 @@ export type ServerMessage =
       type: 'welcome'
       id: PeerId
       resume: string
+      /** Opens the files of this meeting */
+      pass: string
       room: RoomInfo
       people: Person[]
       lines: Line[]
       chat: Chat[]
       features: Features
+      mail: MailState
       knocking: Knock[]
       blocked: Blocked[]
+      /** Names and terms, one per line. Empty for guests */
+      glossary: string
     }
   | { type: 'offer'; sdp: string; uplink: Uplink }
   | { type: 'slots'; slots: Slot[] }
@@ -140,6 +168,7 @@ export type ServerMessage =
   | { type: 'stopped' | 'asked'; what: Power; by: string }
   | { type: 'chatDeleted'; id: number }
   | { type: 'blockedList'; people: Blocked[] }
+  | { type: 'glossary'; text: string }
   /** An AI asks to see one picture of your camera or your screen */
   | { type: 'look'; token: number; agent: PeerId; by: string; screen: boolean }
   /** The question of `look` is over: too late, or the AI is gone */
@@ -147,6 +176,7 @@ export type ServerMessage =
   /** An AI got one picture. Everybody hears about it */
   | { type: 'looked'; agent: PeerId; by: string; id: PeerId; screen: boolean }
   | { type: 'notes'; text: string | null; error: string | null }
+  | ({ type: 'mail' } & MailState)
   /** Null when a host made all keys useless */
   | { type: 'agentKey'; key: string | null }
   | { type: 'pong' }
@@ -173,16 +203,22 @@ export type ClientMessage =
   | { type: 'language'; lang: string; spoken?: string | undefined; interpret: boolean }
   | { type: 'captions'; on: boolean }
   | { type: 'view'; want: [PeerId, Quality][] }
-  | { type: 'chat'; text: string }
+  | { type: 'chat'; text: string; file?: string }
   | { type: 'react'; emoji: string }
   | { type: 'hand'; up: boolean }
   | { type: 'rename'; name: string }
   | { type: 'notes' }
+  /** `zone` is how many minutes the clock here is ahead of UTC */
+  | { type: 'mailCode'; address: string; ui: string; zone: number }
+  | { type: 'mailProve'; code: string }
+  | { type: 'mailStop' }
   | { type: 'agentKey' }
   | { type: 'weak'; on: boolean }
   | { type: 'deleteChat'; id: number }
   | { type: 'looked'; token: number; image?: string | undefined }
   | { type: 'ping' }
+  /** The page closes or loads again. The seat stays free for its return for a moment */
+  | { type: 'away' }
   | { type: 'leave' }
   | { type: 'admit'; id: PeerId; ok: boolean }
   /** Without an id it is for every guest */
@@ -197,4 +233,5 @@ export type ClientMessage =
   | { type: 'settings'; locked: boolean; lobby: boolean; allowed: Allowed }
   | { type: 'renameRoom'; name: string }
   | { type: 'password'; password: string | null }
+  | { type: 'glossary'; text: string }
   | { type: 'end' }

@@ -3,11 +3,12 @@
 //! Requests carry `Authorization: Bearer <key>`. A key made in the app opens one room. The
 //! master key from OTM_API_KEY opens all of them and can start new ones.
 
+use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::{ConnectInfo, Request};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::middleware::Next;
@@ -21,12 +22,13 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::hub::{Hub, Scope};
+use crate::glossary::Glossary;
+use crate::hub::{Caller, GONE, Hub, Scope};
 use crate::room::Control;
 use crate::room::log::Record;
 use crate::room::protocol::{PeerId, Role};
 use crate::say;
-use crate::server::bearer;
+use crate::server::{bearer, client_ip};
 
 const INSTRUCTIONS: &str = "Take part in Open Translate Meet video meetings, like a person on a \
 call. Call join_meeting first and keep the agent_id it returns.
@@ -66,6 +68,9 @@ struct CreateMeeting {
     /// Let the host approve every guest
     #[serde(default)]
     lobby: bool,
+    /// Names and terms the interpreter should get right, one per line, at most 100. A name alone
+    /// stays as it is. `sprint = tr: koşu` says what it becomes in Turkish
+    glossary: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -207,19 +212,21 @@ struct Look {
 
 type Answer<T> = Result<Json<T>, String>;
 
-fn scope(parts: &Parts) -> Result<Scope, String> {
+fn caller(parts: &Parts) -> Result<Caller, String> {
     parts
         .extensions
-        .get::<Scope>()
+        .get::<Caller>()
         .cloned()
         .ok_or_else(|| "not authorized".into())
 }
 
+fn scope(parts: &Parts) -> Result<Scope, String> {
+    Ok(caller(parts)?.scope)
+}
+
 impl Meetings {
     fn agent(&self, parts: &Parts, id: &str) -> Result<Arc<crate::hub::Agent>, String> {
-        self.hub
-            .agent(id, &scope(parts)?)
-            .ok_or_else(|| "unknown agent_id. Call join_meeting again".to_string())
+        self.hub.agent(id, &scope(parts)?)
     }
 
     async fn participants(&self, room: &str) -> Vec<Participant> {
@@ -251,7 +258,12 @@ impl Meetings {
         if scope(&parts)? != Scope::Everything {
             return Err("this key only opens one meeting, it cannot create new ones".into());
         }
-        let room = self.hub.create(new.name.as_deref(), None, new.lobby);
+        let glossary = Glossary::from_api(new.glossary.as_deref());
+        let glossary = glossary.ok_or(
+            "the glossary is too long: at most 100 lines, 200 characters in each and 4000 in all",
+        )?;
+        let name = new.name.as_deref();
+        let room = self.hub.create(name, None, new.lobby, glossary, true);
         let room = room.ok_or("the server holds too many rooms")?;
         Ok(Json(CreatedMeeting {
             guest_path: format!("/r/{}", room.id),
@@ -304,12 +316,13 @@ impl Meetings {
         Extension(parts): Extension<Parts>,
         Parameters(join): Parameters<JoinMeeting>,
     ) -> Answer<Joined> {
-        if !scope(&parts)?.covers(&join.meeting_id) {
+        let caller = caller(&parts)?;
+        if !caller.scope.covers(&join.meeting_id) {
             return Err("this key does not open that meeting".into());
         }
         let joined = self
             .hub
-            .join_agent(&join.meeting_id, &join.name, &join.language, None)
+            .join_agent(&join.meeting_id, &caller, &join.name, &join.language, None)
             .await;
         let (agent_id, agent) = joined.map_err(|r| format!("could not join: {r:?}"))?;
         let participants = self.participants(&join.meeting_id).await;
@@ -342,10 +355,13 @@ impl Meetings {
         let mut events = Vec::new();
         loop {
             let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let news = log.wait(seq, left).await;
+            let news = log.wait(own, seq, left).await;
             seq = news.last().map_or(seq, |e| e.seq);
             events.extend(news.into_iter().filter(|e| e.is_for(own)));
             let meeting_ended = log.closed();
+            if events.is_empty() && !meeting_ended && log.gone(own).is_some() {
+                return Err(GONE.into());
+            }
             if events.iter().any(Record::is_urgent) || meeting_ended || left.is_zero() {
                 return Ok(Json(Heard {
                     events,
@@ -462,12 +478,15 @@ pub fn service(hub: Arc<Hub>) -> Router {
     );
     let check = move |mut request: Request, next: Next| {
         let scope = bearer(request.headers()).and_then(|key| hub.authorize(key));
+        let socket = request.extensions().get::<ConnectInfo<SocketAddr>>();
+        let socket = socket.map_or((Ipv4Addr::UNSPECIFIED, 0).into(), |s| s.0);
+        let ip = client_ip(&hub.config, request.headers(), socket);
         async move {
             let Some(scope) = scope else {
                 let text = "Missing or wrong key. Create one in the meeting under Invite an AI.";
                 return (StatusCode::UNAUTHORIZED, text).into_response();
             };
-            request.extensions_mut().insert(scope);
+            request.extensions_mut().insert(Caller { scope, ip });
             next.run(request).await
         }
     };

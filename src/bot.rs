@@ -1,6 +1,6 @@
 //! A plain WebSocket for voice bots, so they need no WebRTC. See docs/BOTS.md.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,10 +14,13 @@ use tokio::sync::mpsc;
 use tokio::time::timeout;
 
 use crate::audio::{VOICE_RATE, VoiceIn, pcm_from_bytes, pcm_to_bytes};
-use crate::hub::{Agent, Hub};
+use crate::hub::{Agent, Caller, Hub};
+use crate::limits::Budget;
 use crate::room::log::Entry;
+use crate::room::protocol::Refusal;
 use crate::room::{Control, Handle, PeerId};
-use crate::server::{App, bearer};
+use crate::server::{App, MESSAGES, bearer, weight};
+use crate::translate::resample;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -72,7 +75,7 @@ pub async fn connect(
     let token = bearer(&headers).map(String::from);
     upgrade
         .max_message_size(1 << 20)
-        .on_upgrade(move |socket| run(app.hub, token, socket))
+        .on_upgrade(move |socket| run(app.hub, token, ip, socket))
 }
 
 async fn fail(mut socket: WebSocket, error: &str) {
@@ -82,9 +85,18 @@ async fn fail(mut socket: WebSocket, error: &str) {
         ))
         .await;
     let _ = socket.send(Message::Close(None)).await;
+    // Closing with something unread can throw away what was just sent, so this waits for the answer.
+    let end = async { while let Some(Ok(_)) = socket.recv().await {} };
+    let _ = tokio::time::timeout(Duration::from_secs(2), end).await;
 }
 
-async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
+/// As browsers get it, such as `full`
+fn word(reason: Refusal) -> String {
+    let reason = serde_json::to_value(reason).unwrap_or_default();
+    reason.as_str().unwrap_or("refused").into()
+}
+
+async fn run(hub: Arc<Hub>, header: Option<String>, ip: IpAddr, mut socket: WebSocket) {
     let first = timeout(Duration::from_secs(10), socket.recv()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
         return;
@@ -100,35 +112,38 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
         return fail(socket, "the first message must be a join message").await;
     };
     let scope = token.or(header).and_then(|key| hub.authorize(&key));
-    if !scope.is_some_and(|s| s.covers(&room)) {
+    let Some(scope) = scope.filter(|s| s.covers(&room)) else {
         return fail(socket, "this key does not open that room").await;
-    }
+    };
+    let caller = Caller { scope, ip };
     let (hears, mut heard) = mpsc::channel(512);
     let joined = hub
-        .join_agent(&room, &name, &language, listen.then_some(hears))
+        .join_agent(&room, &caller, &name, &language, listen.then_some(hears))
         .await;
     let (id, agent) = match joined {
         Ok(joined) => joined,
         Err(reason) => {
-            let reason = serde_json::to_value(reason).unwrap_or_default();
-            return fail(socket, reason.as_str().unwrap_or("refused")).await;
+            return fail(socket, &word(reason)).await;
         }
     };
+    // Stays the same for this bot, also when another provider with another rate takes over.
+    let rate = hub.ctx.ai().speech.rate;
     let hello = json!({
         "type": "joined", "id": agent.peer,
-        "input_rate": VOICE_RATE, "output_rate": hub.ctx.speech.rate
+        "input_rate": VOICE_RATE, "output_rate": rate
     });
     let _ = socket.send(Message::text(hello.to_string())).await;
 
     let (looks, mut looked) = mpsc::channel(4);
     let log = agent.handle.log.clone();
     let mut seen = log.last();
+    let mut budget = Budget::new(MESSAGES);
     let mut alive = tokio::time::interval(Duration::from_secs(20));
-    loop {
+    'meeting: loop {
         tokio::select! {
             Some(heard) = heard.recv() => {
                 let mut frame = heard.speaker.0.to_le_bytes().to_vec();
-                frame.extend(pcm_to_bytes(&heard.pcm));
+                frame.extend(pcm_to_bytes(&resample(&heard.pcm, heard.rate, rate)));
                 if socket.send(Message::binary(frame)).await.is_err() {
                     break;
                 }
@@ -138,7 +153,7 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
                     break;
                 }
             }
-            records = log.wait(seen, Duration::from_secs(60)) => {
+            records = log.wait(agent.peer, seen, Duration::from_secs(60)) => {
                 for record in &records {
                     seen = record.seq;
                     // Bots see their own words as well, but not how it went for others.
@@ -147,8 +162,12 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
                     }
                     let text = serde_json::to_string(record).expect("records always serialize");
                     if socket.send(Message::text(text)).await.is_err() {
-                        break;
+                        break 'meeting;
                     }
+                }
+                if let Some(reason) = agent.gone() {
+                    hub.leave_agent(&id);
+                    return fail(socket, &word(reason)).await;
                 }
                 if log.closed() {
                     break;
@@ -156,7 +175,7 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
             }
             _ = alive.tick() => {
                 // Keeps the agent from expiring, and finds out when the bot is gone.
-                hub.agent(&id, &crate::hub::Scope::Everything);
+                let _ = hub.agent(&id, &crate::hub::Scope::Everything);
                 if socket.send(Message::Ping(Default::default())).await.is_err() {
                     break;
                 }
@@ -166,6 +185,10 @@ async fn run(hub: Arc<Hub>, header: Option<String>, mut socket: WebSocket) {
                     let _ = agent.voice.send(VoiceIn::Pcm(pcm_from_bytes(&data)));
                 }
                 Some(Ok(Message::Text(text))) => {
+                    if !budget.take(weight(text.len())) {
+                        hub.leave_agent(&id);
+                        return fail(socket, "too many messages").await;
+                    }
                     let reply = match serde_json::from_str(&text) {
                         Ok(BotMessage::Leave) => break,
                         Ok(BotMessage::Look { who, screen }) => {

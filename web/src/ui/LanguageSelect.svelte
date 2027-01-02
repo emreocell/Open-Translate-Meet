@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { flagOf } from '../lib/flags'
   import { i18n } from '../lib/i18n.svelte'
   import { languageName, nativeName, sameLanguage } from '../lib/languages'
   import Select from './Select.svelte'
@@ -28,7 +29,7 @@
     const label = nativeName(code)
     const here = languageName(code, i18n.lang)
     const same = label.toLocaleLowerCase() === here.toLocaleLowerCase()
-    return { value: code, label, group, ...(!same && { detail: here }) }
+    return { value: code, label, group, flag: flagOf(code), ...(!same && { detail: here }) }
   }
   const choices = $derived([
     ...suggested.map((code) => choice(code, i18n.m.suggested)),

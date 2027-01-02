@@ -120,6 +120,12 @@ test('everything on a phone is large enough for a finger', async ({ browser, pag
     [844, 390],
   ] as const) {
     const bora = await phone(browser, { width, height })
+    // Real devices have long names, which must not widen the dialog.
+    await bora.addInitScript(() => {
+      const label = 'LS24DG30X (High Definition Audio) at the other end of the desk'
+      const get = () => label
+      Object.defineProperty(MediaDeviceInfo.prototype, 'label', { get })
+    })
     // Growing menus are smaller than they will be.
     await bora.emulateMedia({ reducedMotion: 'reduce' })
     await bora.goto(url)
@@ -156,8 +162,10 @@ test('noise suppression is a choice, and stays one', async ({ page, browserName 
   // The connection explains itself a few seconds later.
   await expect(page.getByRole('dialog').getByText('Delay')).toBeVisible()
   await page.reload()
-  await page.getByRole('button', { name: 'Camera and sound' }).click()
-  await expect(page.getByRole('switch', { name: /Filter out noise/ })).not.toBeChecked()
+  await page.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('menuitem', { name: 'Camera and sound' }).click()
+  await expect(choice).not.toBeChecked()
+  await expect.poll(settings).toEqual({ on: false, state: 'live' })
 })
 
 test('the space bar talks for as long as it is down', async ({ browser, page }) => {
@@ -326,7 +334,7 @@ test('a weak connection is noticed by its owner and by the others', async ({ bro
   })
   // Listening starts with a new socket.
   await page.reload()
-  await enter(page, 'Ada')
+  await expect(page.getByRole('button', { name: 'Leave' })).toBeVisible()
   await bora.goto(url)
   await enter(bora, 'Bora')
   await expect(bora.getByText('Your connection is weak.')).toBeVisible({ timeout: 40_000 })

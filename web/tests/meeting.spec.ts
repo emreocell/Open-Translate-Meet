@@ -1,5 +1,15 @@
-import { readFile } from 'node:fs/promises'
-import { choose, expect, processesSound, test, visitor, type Browser, type Page } from './fixtures'
+import {
+  choose,
+  contents,
+  examine,
+  expect,
+  phone,
+  processesSound,
+  test,
+  visitor,
+  type Browser,
+  type Page,
+} from './fixtures'
 
 async function person(browser: Browser, url: string, name: string, language: string) {
   const page = await visitor(browser)
@@ -275,6 +285,62 @@ test('the mini window follows the call above other windows', async ({ browser, p
   await expect(mini.locator('.picture > .tile')).toContainText('You')
 })
 
+test('a phone floats whoever speaks as a picture', async ({ browser, page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Firefox floats videos without asking pages')
+  const url = await newRoom(page)
+  await page.getByLabel('Your name').fill('Ada')
+  await page.getByRole('button', { name: 'Join now' }).click()
+  const bora = await phone(browser)
+  await bora.goto(url)
+  await bora.getByLabel('Your name').fill('Bora')
+  await bora.getByRole('button', { name: 'Join now' }).click()
+  await expect(bora.locator('.tile', { hasText: 'Ada' }).locator('video')).toBeVisible()
+  const toggle = async () => {
+    await bora.getByRole('button', { name: 'More' }).click()
+    await bora.getByRole('menuitemcheckbox', { name: 'Mini window' }).click()
+  }
+  const floating = () =>
+    bora.evaluate(() => {
+      const video = document.pictureInPictureElement as HTMLVideoElement | null
+      return video && (video.srcObject as MediaStream).getVideoTracks()[0]!.id
+    })
+  await toggle()
+  await expect.poll(floating).toBeTruthy()
+
+  // Without a camera there is a face to look at, in the same window.
+  const camera = page.locator('footer').getByRole('button', { name: 'Camera' })
+  for (const on of [false, true]) {
+    const before = await floating()
+    await camera.click()
+    await expect(camera).toHaveAttribute('aria-pressed', String(on))
+    await expect.poll(floating).not.toBe(before)
+    expect(await floating()).toBeTruthy()
+  }
+
+  await toggle()
+  await expect.poll(floating).toBeNull()
+})
+
+test('offers the mini window where the browser does not open it', async ({ page }) => {
+  await host(page)
+  test.skip(
+    !(await page.evaluate(
+      () => 'documentPictureInPicture' in window || !!document.pictureInPictureEnabled,
+    )),
+    'No mini window in this browser',
+  )
+  await expect(page.locator('footer')).toBeVisible()
+  const look = (hidden: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, 'hidden', { value: hidden, configurable: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+  await look(true)
+  await page.waitForTimeout(1600)
+  await look(false)
+  await expect(page.getByText('Want to keep an eye on the meeting in other tabs?')).toBeVisible()
+})
+
 /** Opens a meeting and goes in as its host. */
 async function host(page: Page) {
   const url = await newRoom(page)
@@ -319,29 +385,21 @@ test('a recording holds picture and sound, and nobody misses that it runs', asyn
   expect(file.suggestedFilename()).toMatch(/\.(mp4|webm)$/)
   await expect(guest.locator('header .recording')).toHaveCount(0)
 
-  const data = (await readFile(await file.path())).toString('base64')
-  const found = await page.evaluate(async (data) => {
-    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
-    const video = document.createElement('video')
-    video.muted = true
-    video.src = URL.createObjectURL(new Blob([bytes]))
-    await new Promise((ok, no) => ((video.onloadeddata = ok), (video.onerror = no)))
-    video.currentTime = 3
-    await new Promise((ok) => (video.onseeked = ok))
-    const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 })
-    const paint = canvas.getContext('2d')!
-    paint.drawImage(video, 0, 0)
-    // The drawn cameras are colorful, the background is nearly black.
-    const vivid = [320, 960].map((x) => {
-      const [r, g, b] = paint.getImageData(x, 360, 1, 1).data
-      return Math.max(r!, g!, b!) - Math.min(r!, g!, b!)
-    })
-    const sound = await new AudioContext().decodeAudioData(bytes.buffer)
-    const loudest = sound.getChannelData(0).reduce((max, s) => Math.max(max, Math.abs(s)), 0)
-    return { width: video.videoWidth, vivid, loudest, length: sound.duration }
-  }, data)
+  const found = await examine(page, await contents(file))
   expect(found.width).toBe(1280)
-  expect(Math.min(...found.vivid)).toBeGreaterThan(40)
-  if (await processesSound(page)) expect(found.loudest).toBeGreaterThan(0.02)
+  // It says how long it is, and one can jump in it.
   expect(found.length).toBeGreaterThan(4)
+  expect(found.end).toBeCloseTo(found.length, 0)
+  expect(found.looks).toHaveLength(5)
+  // The drawn cameras are colorful, the background is nearly black. Both people are there from the
+  // very first picture, and not their initials.
+  for (const [moment, look] of found.looks.entries()) {
+    for (const { vivid } of look) expect(vivid, `moment ${moment}`).toBeGreaterThan(40)
+  }
+  // They move, too.
+  for (const side of [0, 1]) {
+    expect(new Set(found.looks.map((l) => String(l[side]!.color))).size).toBeGreaterThan(1)
+  }
+  if (await processesSound(page)) expect(found.loudest).toBeGreaterThan(0.02)
+  expect(found.heard).toBeGreaterThan(4)
 })

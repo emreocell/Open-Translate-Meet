@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -392,47 +392,9 @@ pub async fn resolve_public_ips(configured: &[IpAddr], domain: Option<&str>) -> 
     ips
 }
 
-/// Counts attempts per address in fixed windows. Enough to slow down guessing.
-#[derive(Default)]
-pub struct RateLimit {
-    hits: Mutex<HashMap<(IpAddr, &'static str), Window>>,
-}
-
-/// When it started, and the attempts since
-type Window = (Instant, u32);
-
-impl RateLimit {
-    pub fn allow(&self, ip: IpAddr, what: &'static str, max: u32, window: Duration) -> bool {
-        let mut hits = self.hits.lock().unwrap();
-        let now = Instant::now();
-        if hits.len() > 10_000 {
-            hits.retain(|_, (since, _)| now - *since < window);
-        }
-        let entry = hits.entry((ip, what)).or_insert((now, 0));
-        if now - entry.0 >= window {
-            *entry = (now, 0);
-        }
-        entry.1 += 1;
-        entry.1 <= max
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn rate_limit_blocks_then_recovers() {
-        let limit = RateLimit::default();
-        let ip = IpAddr::from([10, 0, 0, 1]);
-        let window = Duration::from_millis(40);
-        assert!(limit.allow(ip, "join", 2, window));
-        assert!(limit.allow(ip, "join", 2, window));
-        assert!(!limit.allow(ip, "join", 2, window));
-        assert!(limit.allow(ip, "create", 2, window));
-        std::thread::sleep(window * 2);
-        assert!(limit.allow(ip, "join", 2, window));
-    }
 
     #[tokio::test]
     async fn a_stun_server_tells_the_public_address() {

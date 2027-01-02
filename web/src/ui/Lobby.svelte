@@ -5,10 +5,11 @@
     MicOff,
     Settings,
     SlidersHorizontal,
+    Sparkles,
     Video,
     VideoOff,
   } from '@lucide/svelte'
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { getRoom, type Preview, type ServerConfig } from '../lib/api'
   import type { Call } from '../lib/call.svelte'
   import { i18n } from '../lib/i18n.svelte'
@@ -17,6 +18,7 @@
   import { device, forgetRoom, hostKeyFor, rememberRoom, settings } from '../lib/settings.svelte'
   import Avatar from './Avatar.svelte'
   import Backdrop from './Backdrop.svelte'
+  import Backgrounds, { canPaint } from './Backgrounds.svelte'
   import DeviceDialog from './DeviceDialog.svelte'
   import FlipButton from './FlipButton.svelte'
   import LanguageSelect from './LanguageSelect.svelte'
@@ -42,13 +44,28 @@
   const host = $derived(hostKeyFor(room))
   const waiting = $derived(call.status === 'waiting')
   const joining = $derived(call.status === 'joining')
+  /** The server asked for a password, whatever this page knew before */
+  let refused = $state(false)
+  const needsPassword = $derived(refused || (!!preview?.needsPassword && !host))
   const passwordError = $derived(
     noPassword && !password
-      ? i18n.m.needPassword
+      ? refused
+        ? i18n.m.passwordNow
+        : i18n.m.needPassword
       : call.reason === 'password'
         ? i18n.m.wrongPassword
         : null,
   )
+
+  // A host can set a password while somebody is still on this page.
+  $effect(() => {
+    if (call.reason !== 'password') return
+    untrack(() => {
+      noPassword = !password
+      refused = true
+    })
+    void tick().then(() => document.getElementById('password')?.focus())
+  })
 
   async function load() {
     problem = null
@@ -82,11 +99,18 @@
     video.srcObject = new MediaStream([track])
   }
 
-  function join(event: SubmitEvent) {
+  async function join(event: SubmitEvent) {
     event.preventDefault()
     settings.name = settings.name.trim()
     noName = !settings.name
-    noPassword = !!preview?.needsPassword && !host && !password
+    if (!noName && needsPassword && !password) {
+      // It may be gone again by now.
+      const now = await getRoom(room).catch(() => preview)
+      if (call.status === 'joining' || call.status === 'waiting') return
+      preview = now
+      refused &&= !!now?.needsPassword
+    }
+    noPassword = needsPassword && !password
     if (noName || noPassword) {
       document.getElementById(noName ? 'name' : 'password')?.focus()
       return
@@ -156,6 +180,14 @@
               {#if media.cameraOn}<Video />{:else}<VideoOff />{/if}
             </button>
             <FlipButton {media} />
+            {#if canPaint()}
+              <Menu label={i18n.m.background} menu={false} class="round" beside="--picture">
+                {#snippet trigger()}<Sparkles />{/snippet}
+                {#snippet children()}
+                  <div class="backgrounds"><Backgrounds {media} /></div>
+                {/snippet}
+              </Menu>
+            {/if}
             <button
               type="button"
               class="round"
@@ -166,7 +198,7 @@
               <Settings />
             </button>
           </div>
-          <div class={['level', { off: !media.micOn }]}>
+          <div class={['level', { off: !media.micOn, asks: media.backgroundProblem }]}>
             <Wave on={media.level > 0.08} bars={5} />
             {#if media.flipFailed}
               <span class="error">{i18n.m.flipFailed[media.flipFailed]}</span>
@@ -174,6 +206,13 @@
               <span class="error">{i18n.m.mediaProblems[media.micProblem]}</span>
             {:else if media.cameraProblem}
               <span class="error">{i18n.m.cameraProblems[media.cameraProblem]}</span>
+            {:else if media.backgroundProblem}
+              <span class="error">{i18n.m.backgroundProblems[media.backgroundProblem]}</span>
+              <button type="button" class="button small" onclick={() => media.showRoom()}>
+                {i18n.m.backgroundWithout}
+              </button>
+            {:else if media.preparing}
+              {i18n.m.backgroundStarting}
             {:else if !media.micOn}
               {i18n.m.micIsOff}
             {:else}
@@ -256,7 +295,7 @@
               {/snippet}
             </Menu>
           {/if}
-          {#if preview.needsPassword && !host}
+          {#if needsPassword}
             <div class="field">
               <label for="password">{i18n.m.password}</label>
               <Password
@@ -322,6 +361,7 @@
     padding: clamp(0.5rem, 2dvb, 1.5rem) clamp(0.75rem, 4vw, 2.5rem) clamp(0.625rem, 3dvb, 2rem);
   }
   .picture {
+    anchor-name: --picture;
     position: relative;
     display: grid;
     place-items: center;
@@ -359,6 +399,11 @@
     background: oklch(0.2 0.014 262 / 0.72);
     backdrop-filter: blur(14px);
   }
+  .backgrounds {
+    inline-size: 22rem;
+    max-inline-size: 100%;
+    padding: 0.625rem 0.75rem;
+  }
   .level {
     display: flex;
     align-items: center;
@@ -380,6 +425,16 @@
   }
   .level.off :global(.wave) {
     color: inherit;
+  }
+  .level.asks {
+    flex-wrap: wrap;
+    padding-block: 0.625rem;
+  }
+  .level.asks :global(.wave) {
+    display: none;
+  }
+  .level.asks .error {
+    flex: 1 1 11rem;
   }
   form,
   fieldset {

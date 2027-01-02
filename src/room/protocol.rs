@@ -67,6 +67,7 @@ pub enum Power {
     Camera,
     Screen,
     Chat,
+    Files,
 }
 
 /// What guests may do in this meeting. Hosts may do everything.
@@ -77,6 +78,8 @@ pub struct Allowed {
     pub camera: bool,
     pub screen: bool,
     pub chat: bool,
+    /// Only together with `chat`
+    pub files: bool,
 }
 
 impl Default for Allowed {
@@ -86,6 +89,7 @@ impl Default for Allowed {
             camera: true,
             screen: true,
             chat: true,
+            files: true,
         }
     }
 }
@@ -97,6 +101,7 @@ impl Allowed {
             Power::Camera => self.camera,
             Power::Screen => self.screen,
             Power::Chat => self.chat,
+            Power::Files => self.files,
         }
     }
 }
@@ -186,6 +191,9 @@ pub enum ClientMessage {
     },
     Chat {
         text: String,
+        /// The id that the upload returned
+        #[serde(default)]
+        file: Option<String>,
     },
     React {
         emoji: String,
@@ -197,6 +205,21 @@ pub enum ClientMessage {
         name: String,
     },
     Notes,
+    /// Wants the notes and the transcript by mail. A code goes to this address first
+    MailCode {
+        address: String,
+        /// The language of the app, for the fixed words in the mail
+        #[serde(default)]
+        ui: String,
+        /// Minutes that this person's clock is ahead of UTC
+        #[serde(default)]
+        zone: i32,
+    },
+    /// The code from that mail
+    MailProve {
+        code: String,
+    },
+    MailStop,
     AgentKey,
     /// This browser's connection became bad, or good again
     Weak {
@@ -215,6 +238,8 @@ pub enum ClientMessage {
     },
     Ping,
     Leave,
+    /// The page closes or reloads, so this connection is over
+    Away,
     // Hosts and co-hosts only
     Admit {
         id: PeerId,
@@ -272,6 +297,10 @@ pub enum ClientMessage {
         #[serde(default)]
         password: Option<String>,
     },
+    /// Names and terms, one per line. See src/glossary.rs
+    Glossary {
+        text: String,
+    },
     End,
 }
 
@@ -324,6 +353,22 @@ pub struct Chat {
     pub text: String,
     pub lang: String,
     pub translations: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<SentFile>,
+}
+
+/// What people see of a file before they open it
+#[derive(Clone, Debug, Serialize)]
+pub struct SentFile {
+    pub id: String,
+    pub name: String,
+    pub mime: &'static str,
+    pub size: usize,
+    /// Of a picture
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -350,6 +395,18 @@ pub struct Features {
     pub speech: bool,
     pub transcripts: bool,
     pub text: bool,
+    pub mail: bool,
+    /// The largest file somebody can send, in bytes. 0 when this server takes none
+    pub files: usize,
+}
+
+/// Whether this person gets the meeting by mail. Nobody else sees it
+#[derive(Clone, Debug, Serialize)]
+pub struct MailState {
+    /// `off`, `code` while a code is on its way, or `on`
+    pub state: &'static str,
+    pub address: Option<String>,
+    pub error: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -384,13 +441,18 @@ pub enum ServerMessage {
     Welcome {
         id: PeerId,
         resume: String,
+        /// Opens the files of this meeting, and nothing else
+        pass: String,
         room: RoomInfo,
         people: Vec<Person>,
         lines: Vec<Line>,
         chat: Vec<Chat>,
         features: Features,
+        mail: MailState,
         knocking: Vec<Knock>,
         blocked: Vec<Blocked>,
+        /// Empty for guests, as it is when there is none
+        glossary: String,
     },
     Offer {
         sdp: String,
@@ -439,6 +501,10 @@ pub enum ServerMessage {
     BlockedList {
         people: Vec<Blocked>,
     },
+    /// Names and terms, as the server keeps them. For hosts
+    Glossary {
+        text: String,
+    },
     /// An AI asks to see one picture of your camera or your screen
     Look {
         token: u64,
@@ -458,6 +524,7 @@ pub enum ServerMessage {
         id: PeerId,
         screen: bool,
     },
+    Mail(MailState),
     Notes {
         text: Option<String>,
         error: Option<String>,

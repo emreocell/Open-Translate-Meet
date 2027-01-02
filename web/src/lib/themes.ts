@@ -1,7 +1,7 @@
 /** Colors of the grainy gradient: top, bottom, two that drift, and the bright spot. The other colors
     of a theme are in app.css. */
 export const THEMES = {
-  sky: ['#1b4aca', '#265cce', '#2b66e0', '#0d2689', '#9ccbff'],
+  sky: ['#1b4aca', '#2050ba', '#2b66e0', '#0d2689', '#9ccbff'],
   dusk: ['#3d2aa8', '#7a3591', '#5b3fd0', '#201a66', '#ffb09a'],
   forest: ['#0b5850', '#0f6152', '#0e6a78', '#063536', '#a4e6b4'],
   ember: ['#9c3518', '#87283f', '#b8481c', '#54161f', '#ffc06a'],

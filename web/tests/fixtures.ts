@@ -1,4 +1,11 @@
-import { test as base, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import {
+  test as base,
+  type Browser,
+  type BrowserContext,
+  type Download,
+  type Page,
+} from '@playwright/test'
 
 interface Phone {
   /** How often a camera was opened */
@@ -20,6 +27,8 @@ function prepare() {
       connections.push(this)
     }
   }
+  // Nobody is there to answer a window of the system. Without it, files are downloads.
+  delete (window as any).showSaveFilePicker
   const devices = navigator.mediaDevices
   if (!devices) return
   const real = devices.getUserMedia.bind(devices)
@@ -149,6 +158,45 @@ export const processesSound = async (page: Page) =>
     await context.close()
     return currentTime > 0
   }))
+
+export const contents = async (file: Download) => readFile(await file.path())
+
+/**
+ * Plays a recording in the browser and tells what is in it. The two places are the middles of the
+ * pictures of two people. Each look at them says how colorful they are and what color they have.
+ */
+export const examine = (page: Page, file: Buffer) =>
+  page.evaluate(async (data) => {
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+    const video = document.createElement('video')
+    video.muted = true
+    video.src = URL.createObjectURL(new Blob([bytes]))
+    await new Promise((ok, no) => ((video.onloadeddata = ok), (video.onerror = no)))
+    const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 })
+    const paint = canvas.getContext('2d')!
+    const look = () => {
+      paint.drawImage(video, 0, 0)
+      return [320, 960].map((x) => {
+        const color = [...paint.getImageData(x, 360, 1, 1).data.slice(0, 3)]
+        return { color, vivid: Math.max(...color) - Math.min(...color) }
+      })
+    }
+    const looks = []
+    const length = video.duration
+    const end = video.seekable.length ? video.seekable.end(0) : 0
+    for (const part of [0, 0.75, 0.25, 0.5, 0.9]) {
+      if (!Number.isFinite(length)) break
+      // Jumping to where it already is would do nothing.
+      video.currentTime = Math.max(0.001, length * part)
+      await new Promise((ok) => (video.onseeked = ok))
+      looks.push(look())
+    }
+    const audio = new AudioContext()
+    const sound = await audio.decodeAudioData(bytes.buffer)
+    await audio.close()
+    const loudest = sound.getChannelData(0).reduce((max, s) => Math.max(max, Math.abs(s)), 0)
+    return { width: video.videoWidth, length, end, looks, loudest, heard: sound.duration }
+  }, file.toString('base64'))
 
 export { expect } from '@playwright/test'
 export type { Browser, Page } from '@playwright/test'

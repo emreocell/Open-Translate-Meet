@@ -4,6 +4,8 @@ export interface Choice {
   /** Shown softer next to the label, and found by the search too */
   detail?: string
   group?: string
+  /** Address of a small round picture in front of the label */
+  flag?: string
 }
 
 /** Lets "turkce" find "Türkçe" and "espanol" find "Español". */

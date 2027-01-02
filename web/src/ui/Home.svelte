@@ -1,13 +1,26 @@
 <script lang="ts">
-  import { ArrowRight, History, SlidersHorizontal, Video, X } from '@lucide/svelte'
+  import {
+    ArrowRight,
+    CalendarDays,
+    History,
+    Pencil,
+    SlidersHorizontal,
+    Video,
+    X,
+  } from '@lucide/svelte'
   import { createRoom, roomIdFrom, type ApiError, type ServerConfig } from '../lib/api'
+  import { flagOf } from '../lib/flags'
+  import { entries } from '../lib/glossary'
   import { i18n } from '../lib/i18n.svelte'
+  import { recordings } from '../lib/recordings.svelte'
   import { route } from '../lib/route.svelte'
   import { forgetRoom, ownRooms, rememberRoom } from '../lib/settings.svelte'
   import Backdrop from './Backdrop.svelte'
-  import Interpretation from './Interpretation.svelte'
+  import Example from './Example.svelte'
+  import GlossaryDialog from './GlossaryDialog.svelte'
   import Menu from './Menu.svelte'
   import Password from './Password.svelte'
+  import Recordings from './Recordings.svelte'
   import TopBar from './TopBar.svelte'
 
   let { config }: { config: ServerConfig } = $props()
@@ -15,11 +28,30 @@
   let name = $state('')
   let password = $state('')
   let lobby = $state(false)
+  let glossary = $state('')
+  let writing = $state(false)
   let createKey = $state('')
   let busy = $state(false)
   let error = $state<string | null>(null)
   let link = $state('')
   let linkError = $state(false)
+  let card = $state<HTMLElement>()
+
+  /** Flags that stand for all the others */
+  const SOME = ['en', 'zh-Hans', 'hi', 'es', 'ar', 'fr', 'tr']
+
+  /**
+   * Both lines of the headline keep to one line each: `--wide` is how wide the longer one is, in em.
+   * It is taken from a copy nobody sees that is always 100 pixels high. Letters are not exactly as wide
+   * at every size, so measuring the headline itself would change what is measured, over and over.
+   */
+  const fit = (copy: HTMLElement) => {
+    const observer = new ResizeObserver(([entry]) =>
+      copy.parentElement?.style.setProperty('--wide', String(entry!.contentRect.width / 100)),
+    )
+    observer.observe(copy)
+    return () => observer.disconnect()
+  }
 
   async function start(event: SubmitEvent) {
     event.preventDefault()
@@ -31,7 +63,7 @@
     busy = true
     error = null
     try {
-      const room = await createRoom({ name, password, lobby, createKey })
+      const room = await createRoom({ name, password, lobby, glossary, createKey })
       rememberRoom({ id: room.id, name: name.trim(), hostKey: room.hostKey, at: Date.now() })
       route.go(`/r/${room.id}`)
     } catch (e) {
@@ -50,15 +82,33 @@
 </script>
 
 <Backdrop>
-  <TopBar {config} />
+  <TopBar {config} wide />
   <main>
     <section>
       <div class="intro">
-        <h1>{i18n.m.headline}</h1>
+        <h1>
+          {#each i18n.m.headline as line, i (i)}<span>{line}</span>{' '}{/each}
+          <b aria-hidden="true" {@attach fit}>
+            {#each i18n.m.headline as line, i (i)}<i>{line}</i>{/each}
+          </b>
+        </h1>
         <p class="lead">{i18n.m.lead}</p>
+        {#if config.speech}
+          <p class="spoken">
+            <span aria-hidden="true">
+              {#each SOME as code (code)}<img
+                  src={flagOf(code)}
+                  alt=""
+                  width="26"
+                  height="26"
+                />{/each}
+            </span>
+            {i18n.m.spoken(config.languages.length)}
+          </p>
+        {/if}
       </div>
 
-      <div class="card">
+      <div class="card" bind:this={card}>
         <form onsubmit={start} novalidate>
           {#if config.needsCreateKey}
             <div class="field">
@@ -98,6 +148,24 @@
                       bind:value={password}
                     />
                   </div>
+                  {#if config.speech || config.text}
+                    <div class="terms">
+                      <span>
+                        {i18n.m.glossary}
+                        <small>{i18n.m.glossaryCount(entries(glossary))}</small>
+                      </span>
+                      <button
+                        type="button"
+                        class="icon-button"
+                        aria-haspopup="dialog"
+                        aria-label="{i18n.m.change}: {i18n.m.glossary}"
+                        data-tip={i18n.m.change}
+                        onclick={() => (writing = true)}
+                      >
+                        <Pencil size={17} />
+                      </button>
+                    </div>
+                  {/if}
                   <label class="switch">
                     {i18n.m.approveGuests}
                     <input type="checkbox" role="switch" bind:checked={lobby} />
@@ -132,40 +200,63 @@
         </form>
       </div>
 
-      {#if ownRooms.length}
-        <Menu label={i18n.m.yourMeetings} menu={false} class="button small own" hint={false}>
-          {#snippet trigger()}<History size={17} />{i18n.m.yourMeetings}{/snippet}
-          {#snippet children()}
-            <ul>
-              {#each ownRooms as room (room.id)}
-                <li>
-                  <a
-                    href="/r/{room.id}"
-                    onclick={(e) => {
-                      e.preventDefault()
-                      route.go(`/r/${room.id}`)
-                    }}
-                  >
-                    <span>{room.name || room.id}</span>
-                    <ArrowRight size={16} />
-                  </a>
-                  <button
-                    class="icon-button"
-                    aria-label="{i18n.m.forget} {room.name || room.id}"
-                    data-tip={i18n.m.forget}
-                    onclick={() => forgetRoom(room.id)}
-                  >
-                    <X size={17} />
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          {/snippet}
-        </Menu>
+      {#if recordings.left.length}<div class="card left"><Recordings left /></div>{/if}
+
+      {#if ownRooms.length || config.booking}
+        <div class="more">
+          {#if config.booking}
+            <a class="button small own" href={config.booking}>
+              <CalendarDays size={17} />{i18n.m.book}
+            </a>
+          {/if}
+          {#if ownRooms.length}
+            <Menu label={i18n.m.yourMeetings} menu={false} class="button small own" hint={false}>
+              {#snippet trigger()}<History size={17} />{i18n.m.yourMeetings}{/snippet}
+              {#snippet children()}
+                <ul>
+                  {#each ownRooms as room (room.id)}
+                    <li>
+                      <a
+                        href="/r/{room.id}"
+                        onclick={(e) => {
+                          e.preventDefault()
+                          route.go(`/r/${room.id}`)
+                        }}
+                      >
+                        <span>{room.name || room.id}</span>
+                        <ArrowRight size={16} />
+                      </a>
+                      <button
+                        class="icon-button"
+                        aria-label="{i18n.m.forget} {room.name || room.id}"
+                        data-tip={i18n.m.forget}
+                        onclick={() => forgetRoom(room.id)}
+                      >
+                        <X size={17} />
+                      </button>
+                    </li>
+                  {/each}
+                </ul>
+              {/snippet}
+            </Menu>
+          {/if}
+        </div>
       {/if}
     </section>
-    <div class="show"><Interpretation /></div>
+    <div class="show"><Example /></div>
   </main>
+  <!-- The options close when it opens, so the focus goes back to their button. -->
+  <GlossaryDialog
+    value={glossary}
+    onsave={(text) => (glossary = text)}
+    bind:open={
+      () => writing,
+      (open) => {
+        writing = open
+        if (!open) card?.querySelector<HTMLElement>('.square')?.focus()
+      }
+    }
+  />
   <footer>
     {#if !config.speech}
       <p>{i18n.m.noSpeech}</p>
@@ -180,32 +271,66 @@
 
 <style>
   /* Everything fits on one screen. Text gets smaller with the height of the window as well as with
-     its width, and the example conversation takes what is left. */
+     its width, and the example meeting takes what is left. */
   main {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr);
     grid-template-rows: minmax(0, 1fr);
     flex: 1;
-    gap: clamp(2rem, 6vw, 5.5rem);
-    inline-size: min(78rem, 100%);
+    gap: clamp(1.5rem, 4vw, 4.5rem);
+    inline-size: min(max(92rem, 80vw), 112rem, 100%);
     margin-inline: auto;
-    padding: clamp(0.5rem, 2dvb, 2rem) clamp(1rem, 4vw, 2.5rem);
+    padding: clamp(0.5rem, 2.4dvb, 2rem) clamp(1rem, 4vw, 2.5rem);
   }
   section {
     display: grid;
-    gap: clamp(0.875rem, 3dvb, 1.75rem);
+    grid-template-columns: minmax(0, 1fr);
+    gap: clamp(0.875rem, 3.2dvb, 2rem);
     align-content: center;
     justify-items: start;
+    container-type: inline-size;
   }
   .intro {
     display: grid;
-    gap: clamp(0.5rem, 1.8dvb, 1.125rem);
+    gap: clamp(0.5rem, 2dvb, 1.25rem);
   }
   h1 {
-    font-size: clamp(1.75rem, min(1.2rem + 2.7vw, 7.4dvb), 3.75rem);
-    line-height: 1.06;
+    --wide: 12.5;
+    font-size: clamp(1.25rem, min(98cqi / var(--wide), 8dvb), 4.5rem);
+    line-height: 1.08;
+  }
+  /* On the copy as well: inherited, it would be as many pixels as in the headline. */
+  h1,
+  h1 b {
     letter-spacing: -0.045em;
-    text-wrap: balance;
+  }
+  h1:lang(ar),
+  h1:lang(hi),
+  h1:lang(bn) {
+    line-height: 1.3;
+  }
+  :is(h1, h1 b):lang(ar),
+  :is(h1, h1 b):lang(hi),
+  :is(h1, h1 b):lang(bn) {
+    letter-spacing: 0;
+  }
+  h1 span,
+  h1 i {
+    display: block;
+    inline-size: max-content;
+    white-space: nowrap;
+  }
+  h1 b {
+    position: fixed;
+    inset: 0 auto auto 0;
+    font: inherit;
+    font-size: 100px;
+    visibility: hidden;
+    pointer-events: none;
+    user-select: none;
+  }
+  h1 i {
+    font-style: inherit;
   }
   .lead {
     max-inline-size: 34rem;
@@ -213,10 +338,31 @@
     font-size: clamp(1rem, 2.4dvb, 1.1875rem);
     font-weight: 500;
   }
+  .spoken {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+  }
+  .spoken span {
+    display: flex;
+    flex: none;
+  }
+  .spoken img {
+    border-radius: 50%;
+    outline: 2px solid oklch(1 0 0 / 0.85);
+  }
+  .spoken img + img {
+    margin-inline-start: -0.4375rem;
+  }
+  .card.left {
+    padding: 0.25rem;
+  }
   .card {
     display: grid;
     gap: 0.75rem;
-    inline-size: min(29rem, 100%);
+    inline-size: min(32rem, 100%);
     padding: clamp(0.875rem, 2.4dvb, 1.25rem);
     border-radius: var(--radius-l);
   }
@@ -224,12 +370,19 @@
     display: grid;
     gap: 0.625rem;
   }
+  .more {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
   .row {
     display: flex;
     gap: 0.5rem;
   }
   .start {
     flex: 1;
+    min-inline-size: 0;
+    padding-inline: 0.75rem;
     min-block-size: 3.375rem;
     font-size: 1.0625rem;
   }
@@ -259,6 +412,18 @@
     inline-size: 20rem;
     max-inline-size: 100%;
     padding: 0.75rem;
+  }
+  .terms {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    line-height: 1.3;
+  }
+  .terms small {
+    display: block;
+    color: var(--text-soft);
+    font-size: 0.8125rem;
   }
   ul {
     display: grid;
@@ -293,13 +458,16 @@
     white-space: nowrap;
   }
   .show {
+    display: grid;
+    place-items: center;
     min-block-size: 0;
+    container-type: size;
   }
   footer {
     display: flex;
     justify-content: space-between;
     gap: 0.25rem 2rem;
-    inline-size: min(78rem, 100%);
+    inline-size: min(max(92rem, 80vw), 112rem, 100%);
     margin-inline: auto;
     padding: clamp(0.5rem, 1.6dvb, 1.125rem) clamp(1rem, 4vw, 2.5rem);
     color: var(--text-soft);
@@ -320,9 +488,9 @@
       inline-size: 100%;
     }
   }
-  @media (36rem <= width < 56rem) {
-    h1 {
-      font-size: clamp(1.75rem, min(6.6vw, 7.4dvb), 3.5rem);
+  @media (width < 56rem) and (height < 38rem) {
+    .spoken {
+      display: none;
     }
   }
   @media (width < 34rem) {

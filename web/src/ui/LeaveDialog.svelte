@@ -6,9 +6,15 @@
   import type { Person } from '../lib/protocol'
   import Avatar from './Avatar.svelte'
   import Dialog from './Dialog.svelte'
+  import Keep from './Keep.svelte'
+  import MailMe from './MailMe.svelte'
 
   /** For the host: what becomes of the meeting. */
-  let { open = $bindable(false), call }: { open: boolean; call: Call } = $props()
+  let {
+    open = $bindable(false),
+    call,
+    recording,
+  }: { open: boolean; call: Call; recording: boolean } = $props()
 
   const next = $derived(heirs(call.people, call.me))
 
@@ -27,6 +33,9 @@
       <OctagonX size={18} />{i18n.m.endForAll}
     </button>
   </div>
+  {#if recording}<p>{i18n.m.recordingStops}</p>{/if}
+  <Keep {call} />
+  {#if call.features.mail}<MailMe {call} />{/if}
   {#if next.length}
     <section aria-labelledby="hand-over">
       <h3 id="hand-over">{i18n.m.handOver}</h3>

@@ -36,7 +36,7 @@ It repeats every voice and says one line in English and Turkish. After a change 
 
 **A new provider** implements the `Dialect` trait in `src/translate/mod.rs`. `bridge.rs` is the shortest example.
 
-**A new language for the app** is a copy of `web/src/locales/en.ts` and one line in `web/src/lib/i18n.svelte.ts`. TypeScript reports every missing text.
+**A new language for the app** is a copy of `web/src/locales/en.ts`, named after the language code. TypeScript and `pnpm test` report every missing text.
 
 **A new theme** is five colors in `web/src/lib/themes.ts`, two in `web/src/app.css`, a name in each language, and one line in `src/config.rs`. The tests check that white text stays readable on it.
 

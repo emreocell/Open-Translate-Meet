@@ -3,6 +3,7 @@
   import { tick } from 'svelte'
   import { search, type Choice } from '../lib/choices'
   import { i18n } from '../lib/i18n.svelte'
+  import { composing } from '../lib/keys'
 
   let {
     value = $bindable(),
@@ -96,7 +97,7 @@
   }
 
   function keys(event: KeyboardEvent) {
-    if (event.isComposing) return
+    if (composing(event)) return
     const inText = event.target === input
     const next = {
       ArrowDown: active + 1,
@@ -137,6 +138,7 @@
   data-value={value}
   onkeydown={triggerKeys}
 >
+  {#if chosen?.flag}<img src={chosen.flag} alt="" width="20" height="20" />{/if}
   <span class="value">{chosen?.label ?? placeholder}</span>
   <ChevronDown size={18} aria-hidden="true" />
 </button>
@@ -197,6 +199,9 @@
           onclick={() => pick(choice)}
           onpointermove={() => (active = i)}
         >
+          {#if choice.flag}
+            <img src={choice.flag} alt="" width="22" height="22" loading="lazy" />
+          {/if}
           <span>{choice.label}</span>
           {#if choice.detail}<small>{choice.detail}</small>{/if}
           {#if choice.value === value}<Check size={17} aria-hidden="true" />{/if}
@@ -220,12 +225,17 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  img {
+    flex: none;
+    align-self: center;
+    border-radius: 50%;
+  }
   button :global(svg) {
     flex: none;
     color: var(--text-soft);
   }
   button.quiet {
-    gap: 0.25rem;
+    gap: 0.5rem;
     min-block-size: 2.5rem;
     padding: 0 0.625rem 0 0.875rem;
     border: 0;
@@ -336,6 +346,12 @@
   p {
     padding: 0.75rem;
     color: var(--text-soft);
+  }
+  /* In a tight bar the flag says enough. */
+  @media (width < 30rem) {
+    .quiet img + .value {
+      display: none;
+    }
   }
   @media (pointer: coarse) {
     .option {

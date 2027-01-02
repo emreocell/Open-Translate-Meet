@@ -1,11 +1,17 @@
 //! Open Translate Meet: video meetings where everyone speaks their own language.
 
+mod admin;
 mod audio;
 mod bot;
 mod config;
+mod files;
+mod glossary;
 mod hub;
+mod limits;
+mod mail;
 mod mcp;
 mod net;
+mod page;
 mod pool;
 mod room;
 mod say;
@@ -50,9 +56,10 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn run(config: Config) -> anyhow::Result<()> {
-    let speech = translate::Engine::new(&config)?;
-    let text = text::TextEngine::new(&config)?;
-    let voices = voice::Voices::new(&config)?;
+    let config = admin::with_stored_keys(config)?;
+    let ai = room::Ai::new(&config)?;
+    let mailer = mail::Mailer::new(&config)?;
+    let glossary = glossary::Glossary::of_server(&config)?;
     anyhow::ensure!(
         !((config.tunneling() || config.tailscale) && config.https()),
         "a tunnel and Tailscale bring their own https address. \
@@ -81,7 +88,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
     } else {
         None
     };
-    greet(&config, &speech, &ips, external, tunnel.as_ref());
+    greet(&config, &ai.speech, &ips, external, tunnel.as_ref());
     // Where guests reach us, once that is known. An address for everyone goes before one for Tailscale.
     let address = std::sync::Arc::new(std::sync::OnceLock::new());
     if let Some(url) = tunnel.as_ref().and_then(|t| t.url.clone()) {
@@ -90,15 +97,13 @@ async fn run(config: Config) -> anyhow::Result<()> {
     if let Some(tailnet) = tailnet {
         tokio::spawn(tailnet.share(config.local_url(), address.clone()));
     }
-    let ctx = room::Context {
-        net,
-        speech,
-        text,
-        voices,
-        max_participants: config.max_participants,
-    };
+    let mut ctx = room::Context::new(net, ai, &config, glossary);
+    ctx.mail = mailer.clone();
     let hub =
         hub::Hub::new(ctx, config.clone(), address).context("could not open the data folder")?;
+    if let Some(mailer) = &mailer {
+        mailer.check();
+    }
     let handle = axum_server::Handle::new();
     tokio::spawn({
         let handle = handle.clone();
@@ -117,6 +122,11 @@ async fn run(config: Config) -> anyhow::Result<()> {
     }
     let result = tls::serve(&config, server::router(hub.clone()), &ips, handle).await;
     hub.save();
+    if let Some(mailer) = mailer {
+        // Docker gives a container ten seconds.
+        hub.stop(Duration::from_secs(1)).await;
+        mailer.finish(Duration::from_secs(6)).await;
+    }
     result
 }
 
@@ -152,6 +162,12 @@ fn greet(
         println!("  Speech    {}", speech.summary);
     } else {
         println!("  Speech    off. Run `otm setup` to add a key");
+    }
+    if speech.enabled() && !config.paid_only_in.is_empty() && !speech.has_paid() {
+        println!(
+            "            and off for {}: no paid key",
+            config.paid_only_in.join(", ")
+        );
     }
     if config.stun().is_some() {
         match external {

@@ -7,10 +7,10 @@ import { reachable } from './ice'
 import { pickLanguage, sameLanguage } from './languages'
 import { fitGrid, loses, pageSize, qualityFor, sheet } from './layout'
 import { follow, frame, NOBODY, type Floor } from './mini'
-import type { Line, Person } from './protocol'
+import type { Chat, Line, Person } from './protocol'
 import { THEMES, themeFrom } from './themes'
 import { place } from './tip'
-import { ending, shown, toSrt } from './transcript'
+import { chatToText, ending, fileName, shown, toSrt } from './transcript'
 
 const line = (over: Partial<Line>): Line => ({
   id: 1,
@@ -61,6 +61,32 @@ describe('themes', () => {
     for (const [name, colors] of Object.entries(THEMES)) {
       for (const color of colors.slice(0, 4)) {
         expect(1.05 / (luminance(color) + 0.05), `${name} ${color}`).toBeGreaterThan(4.5)
+      }
+    }
+  })
+
+  // Without WebGL this gradient is behind all the text. The drifting colors only pass by.
+  it('keep the softer text readable even on the brightest grain', () => {
+    const css = readFileSync(new URL('../ui/Backdrop.svelte', import.meta.url), 'utf8')
+    const grain = +css.match(/soft-light;\s+opacity: ([\d.]+)/)![1]!
+    const alpha = +css.match(/--text-soft: oklch\(1 0 0 \/ ([\d.]+)\)/)![1]!
+    /** The soft light of a white grain, as CSS Compositing defines it */
+    const lit = (v: number) =>
+      v + grain * ((v <= 0.25 ? ((16 * v - 12) * v + 4) * v : v ** 0.5) - v)
+    const hex = (values: number[]) =>
+      `#${values
+        .map((v) =>
+          Math.round(v * 255)
+            .toString(16)
+            .padStart(2, '0'),
+        )
+        .join('')}`
+    for (const [name, colors] of Object.entries(THEMES)) {
+      for (const color of colors.slice(0, 2)) {
+        const below = [1, 3, 5].map((i) => lit(parseInt(color.slice(i, i + 2), 16) / 255))
+        const text = below.map((v) => alpha + v * (1 - alpha))
+        const seen = (luminance(hex(text)) + 0.05) / (luminance(hex(below)) + 0.05)
+        expect(seen, `${name} ${color}`).toBeGreaterThan(4.5)
       }
     }
   })
@@ -169,6 +195,24 @@ describe('transcript', () => {
     const srt = toSrt([line({}), line({ id: 2, at: 1_061_200, until: 1_061_300 })], 'tr')
     expect(srt).toContain('1\n00:00:00,000 --> 00:00:02,500\nAda: Günaydın')
     expect(srt).toContain('2\n00:01:01,200 --> 00:01:02,200')
+  })
+
+  it('keeps the chat in the language of the reader, with the names of files', () => {
+    const at = new Date(2027, 0, 2, 9, 5, 7).getTime()
+    const hello = { id: 1, from: 1, name: 'Ada', at, text: 'Hello', lang: 'en' }
+    const file = { id: 'x', name: 'plan.pdf', mime: 'application/pdf', size: 1 }
+    const chat: Chat[] = [
+      { ...hello, translations: { tr: 'Merhaba' } },
+      { ...hello, text: '', translations: {}, file },
+    ]
+    expect(chatToText(chat, 'tr')).toBe(
+      '[09:05:07] Ada: Merhaba\n           (Hello)\n[09:05:07] Ada: [plan.pdf]',
+    )
+  })
+
+  it('names files so that every system takes them', () => {
+    expect(fileName({ id: 'abc', name: 'Q3/Q4: plan?' })).toMatch(/^Q3 Q4 plan-\d{4}-\d\d-\d\d$/)
+    expect(fileName({ id: 'abc', name: '' })).toMatch(/^abc-/)
   })
 })
 

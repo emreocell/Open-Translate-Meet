@@ -1,13 +1,13 @@
 //! What happened in a meeting, for agents that read along at their own pace.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
 use tokio::sync::watch;
 
-use super::protocol::PeerId;
+use super::protocol::{PeerId, Refusal};
 
 const KEEP: usize = 2000;
 
@@ -40,9 +40,14 @@ pub enum Entry {
         note: Option<String>,
     },
     Chat {
+        #[serde(skip)]
+        id: u64,
         from: PeerId,
         name: String,
+        /// Can be empty when there is a file
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file: Option<Attachment>,
     },
     Joined {
         id: PeerId,
@@ -52,6 +57,15 @@ pub enum Entry {
         id: PeerId,
         name: String,
     },
+}
+
+/// A file that came with a message. You cannot open it
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: &'static str,
+    /// In bytes
+    pub size: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
@@ -80,6 +94,8 @@ struct Inner {
     records: VecDeque<Record>,
     last: u64,
     closed: bool,
+    /// Agents that left, why, and the last record that is still for them
+    gone: HashMap<PeerId, (Refusal, u64)>,
 }
 
 pub struct Log {
@@ -113,14 +129,24 @@ impl Log {
     }
 
     /// A deleted message is gone for those who read along later, too.
-    pub fn forget_chat(&self, by: PeerId, said: &str) {
+    pub fn forget_chat(&self, chat: u64) {
         let mut inner = self.inner.lock().unwrap();
-        let found = inner.records.iter().rposition(
-            |r| matches!(&r.entry, Entry::Chat { from, text, .. } if *from == by && text == said),
-        );
-        if let Some(index) = found {
-            inner.records.remove(index);
-        }
+        inner
+            .records
+            .retain(|r| !matches!(r.entry, Entry::Chat { id, .. } if id == chat));
+    }
+
+    /// An agent reads nothing that happens from now on. The first reason counts.
+    pub fn dismiss(&self, agent: PeerId, why: Refusal) {
+        let mut inner = self.inner.lock().unwrap();
+        let last = inner.last;
+        inner.gone.entry(agent).or_insert((why, last));
+        self.changed.send_replace(last);
+    }
+
+    pub fn gone(&self, agent: PeerId) -> Option<Refusal> {
+        let inner = self.inner.lock().unwrap();
+        inner.gone.get(&agent).map(|(why, _)| *why)
     }
 
     pub fn close(&self) {
@@ -137,24 +163,25 @@ impl Log {
         self.inner.lock().unwrap().last
     }
 
-    pub fn after(&self, seq: u64) -> Vec<Record> {
+    pub fn after(&self, reader: PeerId, seq: u64) -> Vec<Record> {
         let inner = self.inner.lock().unwrap();
+        let end = inner.gone.get(&reader).map_or(u64::MAX, |(_, last)| *last);
         inner
             .records
             .iter()
-            .filter(|r| r.seq > seq)
+            .filter(|r| r.seq > seq && r.seq <= end)
             .cloned()
             .collect()
     }
 
-    /// Returns at once when there is something new, and otherwise waits for it.
-    pub async fn wait(&self, seq: u64, wait: Duration) -> Vec<Record> {
+    /// Returns at once when there is something new for this agent, and otherwise waits for it.
+    pub async fn wait(&self, reader: PeerId, seq: u64, wait: Duration) -> Vec<Record> {
         let mut changed = self.changed.subscribe();
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             changed.borrow_and_update();
-            let found = self.after(seq);
-            if !found.is_empty() || self.closed() {
+            let found = self.after(reader, seq);
+            if !found.is_empty() || self.closed() || self.gone(reader).is_some() {
                 return found;
             }
             match tokio::time::timeout_at(deadline, changed.changed()).await {
@@ -199,27 +226,43 @@ mod tests {
             id: PeerId(1),
             name: "A".into(),
         });
-        assert_eq!(log.wait(0, Duration::ZERO).await.len(), 1);
-        assert!(log.wait(1, Duration::from_millis(5)).await.is_empty());
+        let me = PeerId(2);
+        assert_eq!(log.wait(me, 0, Duration::ZERO).await.len(), 1);
+        assert!(log.wait(me, 1, Duration::from_millis(5)).await.is_empty());
         let reader = tokio::spawn({
             let log = log.clone();
-            async move { log.wait(1, Duration::from_secs(5)).await }
+            async move { log.wait(me, 1, Duration::from_secs(5)).await }
         });
         tokio::task::yield_now().await;
         log.push(Entry::Chat {
+            id: 7,
             from: PeerId(1),
             name: "A".into(),
             text: "hi".into(),
+            file: None,
         });
         let found = reader.await.unwrap();
         assert_eq!(found[0].seq, 2);
 
-        log.forget_chat(PeerId(2), "hi");
-        assert_eq!(log.after(1).len(), 1);
-        log.forget_chat(PeerId(1), "hi");
-        assert!(log.after(1).is_empty());
+        log.forget_chat(8);
+        assert_eq!(log.after(me, 1).len(), 1);
+        log.forget_chat(7);
+        assert!(log.after(me, 1).is_empty());
         assert_eq!(log.last(), 2);
         assert!(!found[0].is_for(PeerId(1)) && found[0].is_for(PeerId(2)));
+
+        // Whoever is gone still gets what came before, and nothing after that.
+        log.dismiss(me, Refusal::Blocked);
+        log.dismiss(me, Refusal::Removed);
+        log.push(Entry::Joined {
+            id: PeerId(3),
+            name: "B".into(),
+        });
+        assert_eq!(log.gone(me), Some(Refusal::Blocked));
+        assert_eq!(log.wait(me, 0, Duration::from_secs(5)).await.len(), 1);
+        assert!(log.wait(me, 1, Duration::from_secs(5)).await.is_empty());
+        assert_eq!(log.after(PeerId(1), 1).len(), 1);
+
         let speech = |result| Record {
             seq: 3,
             at: 0,

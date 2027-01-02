@@ -161,6 +161,21 @@ pub struct Config {
     )]
     pub gemini_api_key: Vec<String>,
 
+    /// Keys of Gemini projects with billing. They help out when the ones above are used up, and
+    /// do all the work for the countries in OTM_PAID_ONLY_IN
+    #[arg(
+        long,
+        env = "GEMINI_PAID_API_KEY",
+        hide_env_values = true,
+        value_delimiter = ','
+    )]
+    pub gemini_paid_api_key: Vec<String>,
+
+    /// Countries whose people never use a free key, such as DE,FR. EEA stands for the European
+    /// Economic Area, Switzerland and the United Kingdom. Needs Cloudflare in front of the server
+    #[arg(long, env = "OTM_PAID_ONLY_IN", value_delimiter = ',')]
+    pub paid_only_in: Vec<String>,
+
     /// Key from https://platform.openai.com/api-keys, or several
     #[arg(
         long,
@@ -170,6 +185,14 @@ pub struct Config {
     )]
     pub openai_api_key: Vec<String>,
 
+    /// Names and terms for every meeting, separated by commas: `Webioo, sprint = tr: koşu`
+    #[arg(long, env = "OTM_GLOSSARY", value_delimiter = ',')]
+    pub glossary: Vec<String>,
+
+    /// File with more of them, one per line
+    #[arg(long, env = "OTM_GLOSSARY_FILE")]
+    pub glossary_file: Option<String>,
+
     /// Translation sessions that may run at once, across all rooms. This caps what you spend
     #[arg(long, env = "OTM_MAX_SESSIONS", default_value_t = 32)]
     pub max_sessions: usize,
@@ -177,6 +200,10 @@ pub struct Config {
     /// People allowed in one room
     #[arg(long, env = "OTM_MAX_PARTICIPANTS", default_value_t = 50)]
     pub max_participants: usize,
+
+    /// Memory for files that people send in chats, in MB, for all meetings together. 0 turns files off
+    #[arg(long, env = "OTM_FILES_MB", default_value_t = 200)]
+    pub files_mb: usize,
 
     /// Hours an empty room stays available
     #[arg(long, env = "OTM_ROOM_TTL_HOURS", default_value_t = 72)]
@@ -189,6 +216,28 @@ pub struct Config {
     /// Master key for the API, MCP and bots. Room keys work without it
     #[arg(long, env = "OTM_API_KEY", hide_env_values = true)]
     pub api_key: Option<String>,
+
+    /// Key that shows how busy the server is and changes its Gemini keys, over /api/admin. Leave it
+    /// out to turn that off
+    #[arg(long, env = "OTM_ADMIN_KEY", hide_env_values = true)]
+    pub admin_key: Option<String>,
+
+    /// Page where people can book a meeting with you. Puts a button on the start page
+    #[arg(long, env = "OTM_BOOKING_URL")]
+    pub booking_url: Option<String>,
+
+    /// Mail account that sends people the notes and the transcript of their meeting, such as
+    /// smtps://user:password@mail.example.com or smtp://user:password@mail.example.com:587
+    #[arg(long, env = "OTM_SMTP_URL", hide_env_values = true)]
+    pub smtp_url: Option<String>,
+
+    /// Sender of these mails, such as meet@example.com
+    #[arg(long, env = "OTM_MAIL_FROM")]
+    pub mail_from: Option<String>,
+
+    /// Mails that may leave within 24 hours, codes included
+    #[arg(long, env = "OTM_MAIL_PER_DAY", default_value_t = 200)]
+    pub mail_per_day: u32,
 
     /// Sites allowed to embed meetings, separated by commas. Use * for any site
     #[arg(long, env = "OTM_EMBED_ORIGINS", value_delimiter = ',')]
@@ -208,6 +257,13 @@ pub struct Config {
 }
 
 pub const FILE: &str = "otm.env";
+
+/// Where the terms of the Gemini API ask for paid keys: the European Economic Area, Switzerland and
+/// the United Kingdom. https://aistudio.google.com/docs/terms
+const EEA: [&str; 32] = [
+    "AT", "BE", "BG", "CH", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GB", "GR", "HR", "HU",
+    "IE", "IS", "IT", "LI", "LT", "LU", "LV", "MT", "NL", "NO", "PL", "PT", "RO", "SE", "SI", "SK",
+];
 
 impl Cli {
     pub fn load() -> Self {
@@ -284,15 +340,25 @@ impl Config {
             &mut self.text_model,
             &mut self.text_url,
             &mut self.text_key,
+            &mut self.glossary_file,
             &mut self.create_key,
             &mut self.api_key,
+            &mut self.admin_key,
+            &mut self.booking_url,
+            &mut self.smtp_url,
+            &mut self.mail_from,
         ] {
             if value.as_ref().is_some_and(|v| v.trim().is_empty()) {
                 *value = None;
             }
         }
         self.embed_origins.retain(|o| !o.trim().is_empty());
-        for keys in [&mut self.gemini_api_key, &mut self.openai_api_key] {
+        self.paid_only_in.retain(|c| !c.trim().is_empty());
+        for keys in [
+            &mut self.gemini_api_key,
+            &mut self.gemini_paid_api_key,
+            &mut self.openai_api_key,
+        ] {
             let mut seen = Vec::new();
             for key in keys.iter().map(|k| k.trim()).filter(|k| !k.is_empty()) {
                 if !seen.iter().any(|s| s == key) {
@@ -301,7 +367,29 @@ impl Config {
             }
             *keys = seen;
         }
+        let paid = &self.gemini_paid_api_key;
+        self.gemini_api_key.retain(|key| !paid.contains(key));
         self
+    }
+
+    /// All Gemini keys, free ones first, and whether each is a free one
+    pub fn gemini_keys(&self) -> Vec<(String, bool)> {
+        let free = self.gemini_api_key.iter().map(|k| (k.clone(), true));
+        let paid = self.gemini_paid_api_key.iter().map(|k| (k.clone(), false));
+        free.chain(paid).collect()
+    }
+
+    /// Whether somebody from this country may only be served with paid keys. A country that nobody
+    /// knows counts as one of them.
+    pub fn paid_only(&self, country: Option<&str>) -> bool {
+        let known = country.filter(|c| !matches!(*c, "" | "XX" | "T1"));
+        let listed = |country: &str| {
+            self.paid_only_in.iter().map(|c| c.trim()).any(|c| {
+                c.eq_ignore_ascii_case(country)
+                    || c.eq_ignore_ascii_case("EEA") && EEA.contains(&country)
+            })
+        };
+        !self.paid_only_in.is_empty() && known.is_none_or(listed)
     }
 
     /// In the order they are asked. Empty for meetings without translation
@@ -311,7 +399,7 @@ impl Config {
             all.retain(|p| *p != SpeechProvider::None);
             return all;
         }
-        let gemini = (!self.gemini_api_key.is_empty()).then_some(SpeechProvider::Gemini);
+        let gemini = (!self.gemini_keys().is_empty()).then_some(SpeechProvider::Gemini);
         let openai = (!self.openai_api_key.is_empty()).then_some(SpeechProvider::Openai);
         gemini.into_iter().chain(openai).collect()
     }
@@ -326,7 +414,7 @@ impl Config {
         if self.text_url.is_some() {
             return vec![TextProvider::Openai];
         }
-        let gemini = (!self.gemini_api_key.is_empty()).then_some(TextProvider::Gemini);
+        let gemini = (!self.gemini_keys().is_empty()).then_some(TextProvider::Gemini);
         let openai = (!self.openai_api_key.is_empty()).then_some(TextProvider::Openai);
         gemini.into_iter().chain(openai).collect()
     }
@@ -451,6 +539,25 @@ pub mod tests {
     fn environment_beats_file() {
         let c = load("OTM_MEDIA_PORT=5000", &[], &["OTM_MEDIA_PORT"]);
         assert_eq!(c.media_port, 3478);
+    }
+
+    #[test]
+    fn paid_keys_come_last_and_some_countries_need_them() {
+        let c = load(
+            "GEMINI_API_KEY=a, b\nGEMINI_PAID_API_KEY=b\nOTM_PAID_ONLY_IN=eea, us",
+            &[],
+            &[],
+        );
+        let keys = c.gemini_keys();
+        assert_eq!(keys, [("a".into(), true), ("b".into(), false)]);
+        for country in ["DE", "GB", "CH", "NO", "US", "XX", "T1"] {
+            assert!(c.paid_only(Some(country)), "{country}");
+        }
+        assert!(c.paid_only(None), "nobody knows where that is");
+        assert!(!c.paid_only(Some("TR")));
+        let open = load("GEMINI_PAID_API_KEY=b", &[], &[]);
+        assert_eq!(open.speech_providers(), [SpeechProvider::Gemini]);
+        assert!(!open.paid_only(None) && !open.paid_only(Some("DE")));
     }
 
     #[test]

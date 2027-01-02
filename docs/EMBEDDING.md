@@ -35,11 +35,13 @@ meeting.addEventListener('joined', () => {})
 meeting.addEventListener('left', () => location.assign('/thanks'))
 ```
 
+Whoever reloads your page is back in the meeting at once, and `joined` comes again.
+
 Create rooms from your backend with the [REST API](BOTS.md#rest). Your page must use HTTPS, because browsers only allow cameras there. If it sends a `Permissions-Policy` header, that has to allow `camera` and `microphone` for the meeting server.
 
 Prefer a plain frame? Add `?embed=1` to the link and set the permissions yourself:
 
 ```html
-<iframe src="https://meet.example.com/r/abc-defg-hij?embed=1"
+<iframe src="https://meet.example.com/r/abc-defg-hij?embed=1" title="Team meeting"
         allow="camera; microphone; display-capture; autoplay; fullscreen"></iframe>
 ```
