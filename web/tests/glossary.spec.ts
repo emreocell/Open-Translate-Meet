@@ -40,6 +40,8 @@ const save = (page: Page) => page.getByRole('dialog').getByRole('button', { name
 const controls = (page: Page) => page.getByRole('complementary')
 
 test('hosts keep a list of names and terms, guests never see it', async ({ browser, page }) => {
+  // It checks the accessibility of five states.
+  test.slow()
   await page.goto('/')
   await test.step('it can come with a new meeting', async () => {
     await page.getByRole('button', { name: 'Options' }).click()
