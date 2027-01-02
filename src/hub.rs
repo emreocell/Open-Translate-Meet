@@ -327,6 +327,14 @@ impl Hub {
         }
     }
 
+    /// Lets every meeting hand over what has to leave before the server does.
+    pub async fn stop(&self, patience: Duration) {
+        let (done, mut all) = mpsc::channel(1);
+        self.tell_all(|| Control::Stop { done: done.clone() });
+        drop(done);
+        let _ = tokio::time::timeout(patience, all.recv()).await;
+    }
+
     /// Returns the running room, starting it when needed.
     fn open(self: &Arc<Self>, id: &str) -> Option<Handle> {
         let mut rooms = self.rooms.lock().unwrap();

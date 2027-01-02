@@ -1,6 +1,7 @@
 //! How much one visitor may do, so that nobody can take a server away from the others.
 
 use std::collections::HashMap;
+use std::hash::Hash;
 use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -19,28 +20,43 @@ pub fn visitor(ip: IpAddr) -> IpAddr {
     }
 }
 
-/// Counts attempts per address in fixed windows. Enough to slow down guessing.
-#[derive(Default)]
-pub struct RateLimit {
-    hits: Mutex<HashMap<(IpAddr, &'static str), Window>>,
-}
+/// Counts attempts in fixed windows, for each of some keys.
+pub struct Windows<K>(Mutex<HashMap<K, Window>>);
 
 /// When it ends, and the attempts until now
 type Window = (Instant, u32);
 
-impl RateLimit {
-    pub fn allow(&self, ip: IpAddr, what: &'static str, max: u32, window: Duration) -> bool {
-        let mut hits = self.hits.lock().unwrap();
+impl<K> Default for Windows<K> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
+}
+
+impl<K: Eq + Hash> Windows<K> {
+    pub fn allow(&self, key: K, max: u32, window: Duration) -> bool {
+        let mut hits = self.0.lock().unwrap();
         let now = Instant::now();
         if hits.len() > ADDRESSES {
             hits.retain(|_, (until, _)| now < *until);
         }
-        let entry = hits.entry((visitor(ip), what)).or_insert((now + window, 0));
+        let entry = hits.entry(key).or_insert((now + window, 0));
         if now >= entry.0 {
             *entry = (now + window, 0);
         }
         entry.1 += 1;
         entry.1 <= max
+    }
+}
+
+/// Counts attempts per address. Enough to slow down guessing.
+#[derive(Default)]
+pub struct RateLimit {
+    hits: Windows<(IpAddr, &'static str)>,
+}
+
+impl RateLimit {
+    pub fn allow(&self, ip: IpAddr, what: &'static str, max: u32, window: Duration) -> bool {
+        self.hits.allow((visitor(ip), what), max, window)
     }
 }
 
@@ -146,7 +162,7 @@ mod tests {
             limit.allow(IpAddr::from(n.to_be_bytes()), "join", 1, Duration::ZERO);
         }
         assert!(!limit.allow(ip("192.0.2.1"), "create", 1, hour));
-        assert!(limit.hits.lock().unwrap().len() < 10);
+        assert!(limit.hits.0.lock().unwrap().len() < 10);
     }
 
     #[test]

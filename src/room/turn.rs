@@ -421,6 +421,7 @@ mod tests {
             spotlight: None,
             cohosts: vec![],
             notes_at: None,
+            letters: Default::default(),
             looks: look::Looks::default(),
             attended: false,
             tries: Tries::default(),

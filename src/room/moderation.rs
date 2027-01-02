@@ -279,6 +279,7 @@ impl Room {
         } else {
             Refusal::Removed
         };
+        self.letters.drop(id);
         self.send(id, &ServerMessage::Removed { reason });
         self.dismiss(id, reason);
         if block && role == Role::Agent {

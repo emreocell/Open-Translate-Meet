@@ -1,5 +1,6 @@
 //! A meeting. One task owns everything in it, so nothing here needs a lock.
 
+mod letters;
 pub mod log;
 pub mod look;
 mod moderation;
@@ -20,6 +21,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::audio::{FRAME_TICKS, Gate, SpeechDecoder, SpeechGate, VoiceIn, spawn_voice};
 use crate::config::Config;
 use crate::limits::{Budget, Budgets, Rate, visitor};
+use crate::mail::Mailer;
 use crate::net::{MediaNet, Packet};
 use crate::say::Stop;
 use crate::text::TextEngine;
@@ -101,6 +103,8 @@ pub struct Context {
     pub max_participants: usize,
     /// What each visitor may still have translated, over all meetings
     texts: Budgets,
+    /// Only when the server has a mail account
+    pub mail: Option<Arc<Mailer>>,
 }
 
 /// Where somebody comes from
@@ -137,6 +141,7 @@ impl Context {
             ai: RwLock::new(Arc::new(ai)),
             max_participants,
             texts: Budgets::new(TEXTS_PER_VISITOR),
+            mail: None,
         }
     }
 
@@ -246,6 +251,10 @@ pub enum Control {
     },
     /// The server works with other keys now
     NewKeys,
+    /// The server is about to stop. The room drops `done` when it has nothing more to do
+    Stop {
+        done: mpsc::Sender<()>,
+    },
     Speech {
         speaker: PeerId,
         target: Target,
@@ -337,6 +346,7 @@ struct Member {
     reacted: Budget,
     gestured: Budget,
     noted: Budget,
+    mailed: Budget,
 }
 
 /// Failed passwords
@@ -486,6 +496,7 @@ pub struct Room {
     /// Whether somebody is here who can open the door
     attended: bool,
     notes_at: Option<Instant>,
+    letters: letters::Letters,
     looks: look::Looks,
     tries: Tries,
     /// What may still be translated and written for this meeting
@@ -524,6 +535,7 @@ impl Room {
             cohosts: vec![],
             attended: false,
             notes_at: None,
+            letters: letters::Letters::default(),
             looks: look::Looks::default(),
             tries: Tries::default(),
             texts: Budget::new(TEXTS),
@@ -558,6 +570,7 @@ impl Room {
                 _ = tokio::time::sleep_until(deadline.into()) => {}
             }
         }
+        self.send_letters();
         self.keeper.ended();
         self.log.close();
     }
@@ -714,6 +727,10 @@ impl Room {
                 everybody.for_each(|m| m.speech.start_over());
                 self.refresh();
             }
+            Control::Stop { done } => {
+                self.send_letters();
+                drop(done);
+            }
             Control::Speech {
                 speaker,
                 target,
@@ -841,6 +858,7 @@ impl Room {
             reacted: Budget::new(REACTIONS),
             gestured: Budget::new(GESTURES),
             noted: Budget::new(NOTES_PER_PERSON),
+            mailed: Budget::new(letters::CODES_PER_PERSON),
         };
         self.members.push(member);
         self.empty_since = None;
@@ -974,6 +992,7 @@ impl Room {
             reacted: Budget::new(REACTIONS),
             gestured: Budget::new(GESTURES),
             noted: Budget::new(NOTES_PER_PERSON),
+            mailed: Budget::new(letters::CODES_PER_PERSON),
         });
         self.empty_since = None;
         self.enter(id);
@@ -1026,7 +1045,9 @@ impl Room {
                     speech: ai.speech.enabled(),
                     transcripts: ai.speech.transcribes(),
                     text: ai.text.enabled(),
+                    mail: self.ctx.mail.is_some(),
                 },
+                mail: self.mail_state(id),
                 knocking,
                 blocked,
             };
@@ -1299,9 +1320,11 @@ impl Room {
                 }
                 (member.mic, member.camera, member.screen) = (mic, camera, screen);
                 member.recording = recording && host;
+                let recorded = member.recording;
                 if !camera {
                     member.layers = [None; 3];
                 }
+                self.letters.recorded |= recorded;
                 self.changed(id);
                 self.check_spotlight();
                 for what in refused {
@@ -1324,6 +1347,7 @@ impl Room {
                 member.spoken = spoken.as_deref().and_then(language).unwrap_or(lang);
                 member.interpret = interpret;
                 member.speech.heard = None;
+                self.letters.speaks(id, lang);
                 self.changed(id);
                 self.tell_interpreters(id);
             }
@@ -1361,6 +1385,9 @@ impl Room {
             | ClientMessage::Hand { .. }
             | ClientMessage::Rename { .. } => {}
             ClientMessage::Notes => self.notes(id),
+            ClientMessage::MailCode { .. }
+            | ClientMessage::MailProve { .. }
+            | ClientMessage::MailStop => self.mail(id, message),
             // Saying the same again is not worth a message to everybody.
             ClientMessage::Weak { on } => {
                 if std::mem::replace(&mut member.weak, on) != on {
@@ -1480,14 +1507,19 @@ impl Room {
         self.texts.left() >= cost && self.ctx.texts.take(ip, cost) && self.texts.take(cost)
     }
 
-    fn notes(&mut self, id: PeerId) {
+    /// What the notes are about, and what it costs to write them
+    fn for_notes(&self) -> (String, f64) {
         let lines = self.lines.iter().rev();
         let lines = lines.map(|l| format!("{}: {}\n", l.name, l.text.trim()));
         let chats = self.chat.iter().rev();
         let chats = chats.map(|c| format!("{} (chat): {}\n", c.name, c.text));
         let text = newest(lines, NOTES_SPEECH) + &newest(chats, NOTES_CHAT);
         let cost = 10.0 + (text.chars().count() / (5 * TEXT_CHARS)) as f64;
+        (text, cost)
+    }
 
+    fn notes(&mut self, id: PeerId) {
+        let (text, cost) = self.for_notes();
         let hurry = self.notes_at.is_some_and(|t| t.elapsed() < NOTES_PAUSE);
         let Some(member) = self.member(id) else {
             return;
@@ -1958,6 +1990,7 @@ impl Room {
         if !slow {
             return;
         }
+        self.check_letters(now);
         let ids: Vec<_> = self.members.iter().map(|m| m.id).collect();
         ids.into_iter().for_each(|id| self.allocate(id));
 

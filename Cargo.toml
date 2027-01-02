@@ -30,6 +30,7 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 http = "1"
 if-addrs = "0.16.0"
+lettre = { version = "0.11.27", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "webpki-roots"] }
 mime_guess = { version = "2.0.5", default-features = false }
 opus = "0.4.0"
 rand = "0.10.5"

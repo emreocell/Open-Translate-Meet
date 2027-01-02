@@ -6,6 +6,7 @@ mod bot;
 mod config;
 mod hub;
 mod limits;
+mod mail;
 mod mcp;
 mod net;
 mod page;
@@ -55,6 +56,7 @@ fn main() -> anyhow::Result<()> {
 async fn run(config: Config) -> anyhow::Result<()> {
     let config = admin::with_stored_keys(config)?;
     let ai = room::Ai::new(&config)?;
+    let mailer = mail::Mailer::new(&config)?;
     anyhow::ensure!(
         !((config.tunneling() || config.tailscale) && config.https()),
         "a tunnel and Tailscale bring their own https address. \
@@ -92,9 +94,13 @@ async fn run(config: Config) -> anyhow::Result<()> {
     if let Some(tailnet) = tailnet {
         tokio::spawn(tailnet.share(config.local_url(), address.clone()));
     }
-    let ctx = room::Context::new(net, ai, config.max_participants);
+    let mut ctx = room::Context::new(net, ai, config.max_participants);
+    ctx.mail = mailer.clone();
     let hub =
         hub::Hub::new(ctx, config.clone(), address).context("could not open the data folder")?;
+    if let Some(mailer) = &mailer {
+        mailer.check();
+    }
     let handle = axum_server::Handle::new();
     tokio::spawn({
         let handle = handle.clone();
@@ -113,6 +119,11 @@ async fn run(config: Config) -> anyhow::Result<()> {
     }
     let result = tls::serve(&config, server::router(hub.clone()), &ips, handle).await;
     hub.save();
+    if let Some(mailer) = mailer {
+        // Docker gives a container ten seconds.
+        hub.stop(Duration::from_secs(1)).await;
+        mailer.finish(Duration::from_secs(6)).await;
+    }
     result
 }
 

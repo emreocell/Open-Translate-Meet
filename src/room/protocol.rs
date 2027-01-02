@@ -197,6 +197,21 @@ pub enum ClientMessage {
         name: String,
     },
     Notes,
+    /// Wants the notes and the transcript by mail. A code goes to this address first
+    MailCode {
+        address: String,
+        /// The language of the app, for the fixed words in the mail
+        #[serde(default)]
+        ui: String,
+        /// Minutes that this person's clock is ahead of UTC
+        #[serde(default)]
+        zone: i32,
+    },
+    /// The code from that mail
+    MailProve {
+        code: String,
+    },
+    MailStop,
     AgentKey,
     /// This browser's connection became bad, or good again
     Weak {
@@ -352,6 +367,16 @@ pub struct Features {
     pub speech: bool,
     pub transcripts: bool,
     pub text: bool,
+    pub mail: bool,
+}
+
+/// Whether this person gets the meeting by mail. Nobody else sees it
+#[derive(Clone, Debug, Serialize)]
+pub struct MailState {
+    /// `off`, `code` while a code is on its way, or `on`
+    pub state: &'static str,
+    pub address: Option<String>,
+    pub error: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -391,6 +416,7 @@ pub enum ServerMessage {
         lines: Vec<Line>,
         chat: Vec<Chat>,
         features: Features,
+        mail: MailState,
         knocking: Vec<Knock>,
         blocked: Vec<Blocked>,
     },
@@ -460,6 +486,7 @@ pub enum ServerMessage {
         id: PeerId,
         screen: bool,
     },
+    Mail(MailState),
     Notes {
         text: Option<String>,
         error: Option<String>,

@@ -214,6 +214,19 @@ pub struct Config {
     #[arg(long, env = "OTM_BOOKING_URL")]
     pub booking_url: Option<String>,
 
+    /// Mail account that sends people the notes and the transcript of their meeting, such as
+    /// smtps://user:password@mail.example.com or smtp://user:password@mail.example.com:587
+    #[arg(long, env = "OTM_SMTP_URL", hide_env_values = true)]
+    pub smtp_url: Option<String>,
+
+    /// Sender of these mails, such as meet@example.com
+    #[arg(long, env = "OTM_MAIL_FROM")]
+    pub mail_from: Option<String>,
+
+    /// Mails that may leave within 24 hours, codes included
+    #[arg(long, env = "OTM_MAIL_PER_DAY", default_value_t = 200)]
+    pub mail_per_day: u32,
+
     /// Sites allowed to embed meetings, separated by commas. Use * for any site
     #[arg(long, env = "OTM_EMBED_ORIGINS", value_delimiter = ',')]
     pub embed_origins: Vec<String>,
@@ -319,6 +332,8 @@ impl Config {
             &mut self.api_key,
             &mut self.admin_key,
             &mut self.booking_url,
+            &mut self.smtp_url,
+            &mut self.mail_from,
         ] {
             if value.as_ref().is_some_and(|v| v.trim().is_empty()) {
                 *value = None;

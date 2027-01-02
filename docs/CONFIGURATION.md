@@ -65,6 +65,24 @@ A setting can come from three places. The first one that has it wins:
 
 `OTM_LOG` sets what is logged, for example `OTM_LOG=otm=debug`.
 
+## Notes and transcript by mail
+
+With a mail account, people can ask in a meeting to get its notes, transcript and chat by mail when it is over. Without one the app does not offer it.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `OTM_SMTP_URL` | | The account: `smtps://user:password@mail.example.com` (port 465) or `smtp://user:password@mail.example.com:587`, which has to offer STARTTLS. Special characters are written like in a web address: `%40` for `@`, `%23` for `#`, `%2F` for `/`. |
+| `OTM_MAIL_FROM` | | Sender of the mails, such as `meet@example.com`. People see the name from `OTM_BRAND`. |
+| `OTM_MAIL_PER_DAY` | `200` | Mails that may leave within 24 hours, codes included. Stay below what your mail account allows. It starts again when the server does. |
+
+- Everybody proves with a code that the address is theirs, so nobody can send mail to others. [Security](../SECURITY.md#limits) lists the limits.
+- The log says at the start whether the mail server answers, and later when a mail could not leave. It never shows addresses or what a mail says.
+- A connection without encryption only works to a mail server on the same computer (`localhost`).
+- Mails come from your domain. Set up SPF and DKIM there, or they end up in spam.
+- Notes are written once per language, by the [text model](#translation) and within its limits. When that fails, the mail comes with the transcript and says so.
+- A meeting is over when the host ends it, or a minute after the last person left. A mail that cannot leave is tried again three times within about five minutes, and is then lost.
+- When the server stops, running meetings get their mail without notes. It has about seven seconds for that, so a slow mail server can lose some. After a crash none are left.
+
 ## Keys while the server runs
 
 With `OTM_ADMIN_KEY` set, send it as `Authorization: Bearer ...`:
@@ -79,4 +97,6 @@ Meetings go on, and the next words use the new keys. After the first change the 
 
 ## What is stored
 
-`data/rooms.json` holds each room's name, settings and hashed keys, so links survive a restart. Chat, captions and transcripts live in memory and are gone when the room empties or the server stops. Audio and video are never written anywhere.
+`data/rooms.json` holds each room's name, settings and hashed keys, so links survive a restart. Chat, captions and transcripts live in memory and are gone when the room empties or the server stops. So are mail addresses, which are forgotten once their mail has left. Audio and video are never written anywhere.
+
+A recording is made by the browser of the host who starts it and stays on that computer. While it runs, it is kept in the storage that the browser gives this site, so that a crash does not lose it. What was not saved is offered again on the next visit and deleted after seven days.
