@@ -196,6 +196,12 @@ export default {
   shareScreen: 'Показать экран',
   captions: 'Субтитры',
   raiseHand: 'Поднять руку',
+  glossary: 'Имена и термины',
+  glossaryHint:
+    'По одному в строке. Имя без перевода остаётся как есть. «= перевод» действует для всех языков, «= en: перевод» только для английского.',
+  glossaryExample: 'Cloud Run\nприёмка = en: acceptance test',
+  glossaryCount: (count) => (count ? n(count, 'запись', 'записи', 'записей') : 'Пока нет'),
+  glossaryTooMuch: 'Слишком много: не больше 100 строк, 200 символов в каждой и 4000 всего.',
   react: 'Реакция',
   more: 'Ещё',
   miniWindow: 'Мини-окно',

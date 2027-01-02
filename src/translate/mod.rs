@@ -20,6 +20,7 @@ use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 
 use crate::config::{Config, SpeechProvider};
+use crate::glossary::Hints;
 use crate::pool::{LaneState, Pool, Trouble, Turn};
 pub use slots::Meeting;
 use slots::{Slot, Slots};
@@ -100,8 +101,8 @@ trait Dialect: Send + Sync {
         false
     }
     fn request(&self, target: &Target) -> anyhow::Result<Request<()>>;
-    /// First messages on a new connection
-    fn hello(&self, target: &Target) -> Vec<Message>;
+    /// First messages on a new connection. Where a provider takes no glossary, the hints stay out
+    fn hello(&self, target: &Target, hints: &Hints) -> Vec<Message>;
     /// Some providers accept audio only after they confirmed the setup
     fn waits_for_ready(&self) -> bool;
     fn audio(&self, pcm: &[i16]) -> Message;
@@ -401,8 +402,14 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
             Ok(Err(e)) => return End::Failed(describe(&e)),
             Err(_) => return End::Failed("timed out while connecting".into()),
         };
-        for message in dialect.hello(&self.target) {
-            if let Err(e) = socket.send(message).await {
+        let mut words = self.meeting.words();
+        let lang = match &self.target {
+            Target::Lang(lang) => Some(lang.as_str()),
+            Target::Transcript => None,
+        };
+        let told = dialect.hello(&self.target, &words.borrow_and_update().hints(lang));
+        for message in &told {
+            if let Err(e) = socket.send(message.clone()).await {
                 return End::Failed(describe(&e));
             }
         }
@@ -413,7 +420,7 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
         }
         let mut last_audio = Instant::now();
         let ready_by = Instant::now() + patience;
-        // Set once the provider announced that it will close
+        // Set once the provider announced that it will close, or has to hear of another glossary
         let mut renew_by: Option<Instant> = None;
         // Set while the speaker is silent
         let mut paused: Option<Instant> = None;
@@ -488,6 +495,13 @@ impl<E: Fn(Event) + Send + Sync + 'static> Session<E> {
                     // What the speaker said since the last message goes to the next connection.
                     let _ = socket.close(None).await;
                     return End::Renew;
+                }
+                // Providers hear of the glossary only at the start. This sentence still ends here.
+                Ok(()) = words.changed() => {
+                    let hints = words.borrow_and_update().hints(lang);
+                    if dialect.hello(&self.target, &hints) != told {
+                        renew_by.get_or_insert(Instant::now() + Self::FAREWELL);
+                    }
                 }
                 // Another meeting has none. What was just said waits for the next free place.
                 () = slot.wanted_back() => {

@@ -186,6 +186,12 @@ export default {
   shareScreen: 'স্ক্রিন শেয়ার করুন',
   captions: 'ক্যাপশন',
   raiseHand: 'হাত তুলুন',
+  glossary: 'নাম ও পরিভাষা',
+  glossaryHint:
+    'প্রতি লাইনে একটি লিখুন। শুধু নাম লিখলে তা যেমন আছে তেমনই থাকে। “= অনুবাদ” সব ভাষার জন্য, “= en: অনুবাদ” শুধু ইংরেজির জন্য।',
+  glossaryExample: 'Cloud Run\nকার্যবিবরণী = en: meeting minutes',
+  glossaryCount: (count) => (count ? `${count}টি` : 'এখনও নেই'),
+  glossaryTooMuch: 'এটা বেশি হয়ে গেছে: সর্বোচ্চ 100 লাইন, প্রতি লাইনে 200 অক্ষর এবং মোট 4,000।',
   react: 'রিঅ্যাক্ট',
   more: 'আরও',
   miniWindow: 'মিনি উইন্ডো',

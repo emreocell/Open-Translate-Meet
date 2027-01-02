@@ -282,6 +282,10 @@ pub enum ClientMessage {
         #[serde(default)]
         password: Option<String>,
     },
+    /// Names and terms, one per line. See src/glossary.rs
+    Glossary {
+        text: String,
+    },
     End,
 }
 
@@ -421,6 +425,8 @@ pub enum ServerMessage {
         features: Features,
         knocking: Vec<Knock>,
         blocked: Vec<Blocked>,
+        /// Empty for guests, as it is when there is none
+        glossary: String,
     },
     Offer {
         sdp: String,
@@ -468,6 +474,10 @@ pub enum ServerMessage {
     /// Who may not come back. For hosts
     BlockedList {
         people: Vec<Blocked>,
+    },
+    /// Names and terms, as the server keeps them. For hosts
+    Glossary {
+        text: String,
     },
     /// An AI asks to see one picture of your camera or your screen
     Look {

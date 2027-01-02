@@ -194,6 +194,12 @@ export default {
   shareScreen: 'Share screen',
   captions: 'Captions',
   raiseHand: 'Raise hand',
+  glossary: 'Names and terms',
+  glossaryHint:
+    'One per line. A name alone stays as it is. “= translation” counts for every language, “= es: translation” only for Spanish.',
+  glossaryExample: 'Cloud Run\nkick-off = es: reunión inicial',
+  glossaryCount: (count: number) => (count ? n(count, 'entry', 'entries') : 'None yet'),
+  glossaryTooMuch: 'That is too much: at most 100 lines, 200 characters in each and 4,000 in all.',
   react: 'React',
   more: 'More',
   miniWindow: 'Mini window',

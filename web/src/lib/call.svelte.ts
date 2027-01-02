@@ -109,6 +109,8 @@ export class Call {
   knocking = $state<Knock[]>([])
   /** Who may not come back. Only hosts know */
   blocked = $state<Blocked[]>([])
+  /** Names and terms, one per line. Only hosts know */
+  glossary = $state('')
   speaking = $state<PeerId[]>([])
   reactions = $state<Reaction[]>([])
   notes = $state<Notes>(noNotes())
@@ -253,6 +255,7 @@ export class Call {
     this.agentKey = null
     this.knocking = []
     this.blocked = []
+    this.glossary = ''
     this.reactions = []
     this.attended = true
     this.saving = false
@@ -490,6 +493,7 @@ export class Call {
         this.features = message.features
         this.knocking = message.knocking
         this.blocked = message.blocked
+        this.glossary = message.glossary
         this.interpreters.clear()
         this.speaking = []
         this.#followRules(before)
@@ -574,6 +578,9 @@ export class Call {
       case 'blockedList':
         this.blocked = message.people
         break
+      case 'glossary':
+        this.glossary = message.text
+        break
       case 'look': {
         const { type: _, ...look } = message
         if (this.looks.asked(look)) this.onevent({ kind: 'look', by: look.by, screen: look.screen })
@@ -654,6 +661,7 @@ export class Call {
       // Not a co-host any more, so none of this is kept up to date.
       this.knocking = []
       this.blocked = []
+      this.glossary = ''
       this.agentKey = null
     }
   }

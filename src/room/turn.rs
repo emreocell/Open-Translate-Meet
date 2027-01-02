@@ -393,7 +393,7 @@ mod tests {
         let config = crate::config::tests::load("", &[], &[]);
         let local = std::net::Ipv4Addr::LOCALHOST.into();
         let net = MediaNet::bind(0, vec![local], false).await.unwrap();
-        let ctx = Context::new(net, Ai::new(&config).unwrap(), &config);
+        let ctx = Context::new(net, Ai::new(&config).unwrap(), &config, Glossary::default());
         Room {
             ctx: Arc::new(ctx),
             meeting: Arc::default(),
@@ -406,6 +406,7 @@ mod tests {
                 lobby: false,
                 allowed: Allowed::default(),
                 blocked: vec![],
+                glossary: Glossary::default(),
             },
             control: mpsc::unbounded_channel().0,
             packets: mpsc::channel(1).0,

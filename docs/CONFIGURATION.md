@@ -28,6 +28,8 @@ A setting can come from three places. The first one that has it wins:
 | `OTM_TEXT_MODEL` | per provider | |
 | `OTM_TEXT_URL` | per provider | Any OpenAI-compatible address, such as `http://localhost:11434/v1` for Ollama. |
 | `OTM_TEXT_KEY` | the key above | Only when it differs. |
+| `OTM_GLOSSARY` | | [Names and terms](PROVIDERS.md#names-and-terms) for every meeting, separated by commas: `Webioo, sprint = tr: koşu`. |
+| `OTM_GLOSSARY_FILE` | | A text file with more of them, one per line. Read when `otm` starts. |
 | `OTM_MAX_SESSIONS` | `32` | Interpreters at work at the same time, over all rooms, [shared fairly](PROVIDERS.md#several-meetings-at-once). **This caps what you spend.** |
 
 ## Network
@@ -88,4 +90,4 @@ Behind a web server of your own, it has to let [requests of 10 MB](DEPLOYMENT.md
 
 ## What is stored
 
-`data/rooms.json` holds each room's name, settings and hashed keys, so links survive a restart. Chat, its files, captions and transcripts live in memory. They are gone a minute after the last person left, or when the server stops. Audio and video are never written anywhere.
+`data/rooms.json` holds each room's name, settings, names and terms, and hashed keys, so links survive a restart. Chat, its files, captions and transcripts live in memory. They are gone a minute after the last person left, or when the server stops. Audio and video are never written anywhere.

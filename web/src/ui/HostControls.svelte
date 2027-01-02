@@ -1,9 +1,11 @@
 <script lang="ts">
   import { ArrowDownToLine, MicOff, Pencil, ShieldCheck } from '@lucide/svelte'
   import type { Call } from '../lib/call.svelte'
+  import { entries } from '../lib/glossary'
   import { i18n } from '../lib/i18n.svelte'
   import type { Power } from '../lib/protocol'
   import Fold from './Fold.svelte'
+  import GlossaryDialog from './GlossaryDialog.svelte'
   import Password from './Password.svelte'
 
   /** What hosts can do for the whole meeting. */
@@ -17,6 +19,7 @@
   let editing = $state<'name' | 'password' | null>(null)
   let name = $state('')
   let password = $state('')
+  let glossary = $state(false)
 
   function edit(what: typeof editing) {
     editing = editing === what ? null : what
@@ -176,6 +179,21 @@
       {/if}
     </div>
 
+    {#if call.features.speech || call.features.text}
+      <div class="part row">
+        <span>{i18n.m.glossary}<small>{i18n.m.glossaryCount(entries(call.glossary))}</small></span>
+        <button
+          class="icon-button"
+          aria-haspopup="dialog"
+          aria-label="{i18n.m.change}: {i18n.m.glossary}"
+          data-tip={i18n.m.change}
+          onclick={() => (glossary = true)}
+        >
+          <Pencil size={17} />
+        </button>
+      </div>
+    {/if}
+
     {#if call.blocked.length}
       <div class="part">
         <h4 id="blocked">{i18n.m.blockedPeople}</h4>
@@ -197,6 +215,11 @@
     {/if}
   {/snippet}
 </Fold>
+<GlossaryDialog
+  value={call.glossary}
+  onsave={(text) => call.send({ type: 'glossary', text })}
+  bind:open={glossary}
+/>
 
 <style>
   .bar {

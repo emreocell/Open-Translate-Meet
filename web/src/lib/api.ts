@@ -27,6 +27,8 @@ export interface NewRoom {
   name?: string
   password?: string
   lobby?: boolean
+  /** Names and terms, one per line */
+  glossary?: string
   createKey?: string
 }
 

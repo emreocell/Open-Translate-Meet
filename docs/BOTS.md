@@ -23,7 +23,7 @@ Then ask: *"Join the meeting abc-defg-hij as Scribe, listen, and answer question
 
 | Tool | |
 | --- | --- |
-| `create_meeting` | Start a meeting and get its links. Master key only. |
+| `create_meeting` | Start a meeting and get its links, with its own `glossary` if you like. Master key only. |
 | `list_meetings` | Meetings that are running, and who is in them. |
 | `get_meeting` | Who is in one meeting, without joining. |
 | `join_meeting` | Join, and get the `agent_id` the tools below need. |
@@ -106,6 +106,8 @@ curl -X POST https://meet.example.com/api/rooms \
   -H 'Content-Type: application/json' \
   -d '{"name":"Weekly","password":null,"lobby":true,"createKey":"..."}'
 ```
+
+`"glossary":"Cloud Run\nsprint = tr: koşu"` adds [names and terms](PROVIDERS.md#names-and-terms), one per line. A list that is too long is refused with status 400.
 
 `OTM_API_KEY` in the header works as well, instead of `createKey`. A room made without either is for right now: it goes after an hour when nobody enters it.
 

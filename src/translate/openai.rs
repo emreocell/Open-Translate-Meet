@@ -8,6 +8,7 @@ use serde_json::json;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::{Dialect, Event, Reply, Target, decode_pcm, encode_pcm, parse, request_with_auth};
+use crate::glossary::Hints;
 
 const HOST: &str = "wss://api.openai.com";
 const MODEL: &str = "gpt-realtime-translate";
@@ -49,7 +50,8 @@ impl Dialect for OpenAi {
         request_with_auth(&url, Some(&self.key))
     }
 
-    fn hello(&self, target: &Target) -> Vec<Message> {
+    /// The translation endpoint documents no instructions, so the glossary cannot go along.
+    fn hello(&self, target: &Target, _: &Hints) -> Vec<Message> {
         let Target::Lang(lang) = target else {
             return vec![];
         };
@@ -121,7 +123,7 @@ mod tests {
         let request = d.request(&target).unwrap();
         assert_eq!(request.uri().path(), "/v1/realtime/translations");
         assert_eq!(request.headers()["authorization"], "Bearer k");
-        let update = parse(&d.hello(&target)[0]).unwrap();
+        let update = parse(&d.hello(&target, &Hints::default())[0]).unwrap();
         assert_eq!(update["session"]["audio"]["output"]["language"], "pt");
         let reply = d.decode(&Message::text(
             r#"{"type":"session.output_transcript.delta","delta":" olá"}"#,

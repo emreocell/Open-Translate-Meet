@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::audio::{FRAME_TICKS, Gate, SpeechDecoder, SpeechGate, VoiceIn, spawn_voice};
 use crate::config::Config;
 use crate::files::{self as sent, File, Space};
+use crate::glossary::{self, Glossary};
 use crate::limits::{Budget, Budgets, Rate, visitor};
 use crate::net::{MediaNet, Packet};
 use crate::say::Stop;
@@ -102,6 +103,8 @@ pub struct Context {
     pub net: Arc<MediaNet>,
     ai: RwLock<Arc<Ai>>,
     pub max_participants: usize,
+    /// Names and terms that count in every meeting
+    glossary: Glossary,
     /// What each visitor may still have translated, over all meetings
     texts: Budgets,
     pub files: Arc<Space>,
@@ -137,11 +140,12 @@ impl Ai {
 }
 
 impl Context {
-    pub fn new(net: Arc<MediaNet>, ai: Ai, config: &Config) -> Self {
+    pub fn new(net: Arc<MediaNet>, ai: Ai, config: &Config, glossary: Glossary) -> Self {
         Self {
             net,
             ai: RwLock::new(Arc::new(ai)),
             max_participants: config.max_participants,
+            glossary,
             texts: Budgets::new(TEXTS_PER_VISITOR),
             files: Space::new(config.files_mb.saturating_mul(sent::MB)),
             served: Budgets::new(sent::SERVED),
@@ -167,6 +171,7 @@ pub struct Rules {
     pub lobby: bool,
     pub allowed: Allowed,
     pub blocked: Vec<BlockedDevice>,
+    pub glossary: Glossary,
 }
 
 /// What the room asks its owner to do.
@@ -531,6 +536,10 @@ impl Room {
             log: log.clone(),
             meeting: Arc::default(),
         };
+        handle.meeting.set_quietly(|words| {
+            words.own = rules.glossary.clone();
+            words.server = ctx.glossary.clone();
+        });
         let room = Room {
             ctx,
             meeting: handle.meeting.clone(),
@@ -1036,10 +1045,11 @@ impl Room {
 
     fn welcome(&mut self, id: PeerId) {
         let is_host = self.member(id).is_some_and(|m| m.role.manages());
-        let (knocking, blocked) = if is_host {
-            (self.knocks(), self.blocked_list())
+        let (knocking, blocked, glossary) = if is_host {
+            let glossary = self.rules.glossary.to_string();
+            (self.knocks(), self.blocked_list(), glossary)
         } else {
-            (vec![], vec![])
+            (vec![], vec![], String::new())
         };
         let keys = self
             .member(id)
@@ -1068,6 +1078,7 @@ impl Room {
                 },
                 knocking,
                 blocked,
+                glossary,
             };
             let (peer, offer) = Peer::new(id, self.ctx.net.clone(), self.packets.clone());
             if let Some(member) = self.member(id) {
@@ -1152,6 +1163,7 @@ impl Room {
     /// Recomputes who needs which streams and translations.
     fn refresh(&mut self) {
         self.watch_door();
+        self.learn_names();
         // Their words stay in the transcript and the chat when they go, and this stays with them,
         // until the room is empty and forgets everything.
         let paid_only =
@@ -1200,6 +1212,13 @@ impl Room {
         for id in ids {
             self.sync(id);
         }
+    }
+
+    /// Models hear who is here, so that they get the names right.
+    fn learn_names(&mut self) {
+        let here = self.members.iter().filter(|m| m.seated());
+        let names = glossary::names(here.map(|m| m.name.as_str()));
+        self.meeting.set_quietly(|words| words.names = names);
     }
 
     fn sync(&mut self, id: PeerId) {
@@ -1398,6 +1417,7 @@ impl Room {
                 let name = clean(&name, 60);
                 if !name.is_empty() {
                     member.name = name;
+                    self.learn_names();
                     self.announce(id);
                 }
             }
@@ -1505,8 +1525,10 @@ impl Room {
                 .collect();
             langs.sort();
             langs.dedup();
-            let cost = chat.text.chars().count().div_ceil(TEXT_CHARS) as f64;
             for lang in langs {
+                let glossary = self.meeting.hints(lang).only_in(&chat.text).prompt();
+                let length = chat.text.chars().count() + glossary.chars().count();
+                let cost = length.div_ceil(TEXT_CHARS) as f64;
                 // Without a budget everybody reads the original.
                 if !self.may_write(ip, cost) {
                     break;
@@ -1515,7 +1537,9 @@ impl Room {
                     (self.ctx.clone(), self.control.clone(), chat.text.clone());
                 let meeting = self.meeting.clone();
                 tokio::spawn(async move {
-                    match ctx.ai().text.translate(&meeting, &text, lang).await {
+                    let ai = ctx.ai();
+                    let translated = ai.text.translate(&meeting, &text, lang, &glossary);
+                    match translated.await {
                         Ok(text) => {
                             let lang = lang.to_string();
                             let _ = control.send(Control::ChatTranslated {

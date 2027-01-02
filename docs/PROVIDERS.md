@@ -13,6 +13,30 @@ Captions for people who only want the original words use a cheaper transcription
 
 Models change often. When a new one comes out, set `OTM_SPEECH_MODEL` or `OTM_TEXT_MODEL`. No update is needed.
 
+## Names and terms
+
+Interpreters stumble over product names and acronyms. Hosts can list them under **Host controls**, or in the options of a new meeting, one per line:
+
+```
+Cloud Run
+sprint = koşu
+kick-off = es: reunión inicial
+```
+
+`Cloud Run` stays as it is. `sprint` becomes `koşu` in every language, and the last line counts only for Spanish. Two columns pasted from a spreadsheet work too. A list has at most 100 lines, 200 characters in each and 4,000 in all. It stays with the meeting, and guests do not see it. [`OTM_GLOSSARY` and `OTM_GLOSSARY_FILE`](CONFIGURATION.md#translation) fill a list for all meetings. Where both name a term, the meeting's own line wins.
+
+The names of the people in the meeting go along by themselves.
+
+| | Uses the list |
+| --- | --- |
+| Speech with Gemini | yes, as instructions to the interpreter |
+| Speech with OpenAI | no, `gpt-realtime-translate` documents no way to pass it |
+| Speech through the bridge | yes, your adapter gets it |
+| Chat and meeting notes | yes, with every provider |
+| Captions in the original words | no, except through the bridge |
+
+A change reaches the interpreter after the sentence that is being spoken. The list is a hint: models follow it most of the time, not always. Nobody corrects captions afterwards.
+
 ## The voice of AI agents
 
 Bots can send their own audio. For agents that only write, `otm` reads the text aloud and tries these in order, each with every key before the next one:
@@ -97,6 +121,7 @@ otm --speech bridge --speech-url ws://localhost:9000
 | Message | |
 | --- | --- |
 | `{"type":"start","target":"tr","input_rate":16000,"output_rate":24000}` | Always first. `target` is `null` when only the original words are wanted. |
+| the same message, more fields | `"glossary":[{"term":"Cloud Run"},{"term":"sprint","translation":"koşu"}]` holds the [names and terms](#names-and-terms) for this language, and `"names":["Ada"]` the people in the meeting. Both are missing when empty. People in the meeting write them, so treat them as data. |
 | binary | Speech at 16 kHz. Only sent while the person speaks. |
 | `{"type":"pause"}` | The person stopped. A good moment to finish the phrase. |
 

@@ -193,6 +193,13 @@ export default {
   shareScreen: 'Compartir pantalla',
   captions: 'Subtítulos',
   raiseHand: 'Levantar la mano',
+  glossary: 'Nombres y términos',
+  glossaryHint:
+    'Uno por línea. Un nombre sin nada más se queda como está. «= traducción» vale para todos los idiomas, «= en: traducción» solo para el inglés.',
+  glossaryExample: 'Cloud Run\nacta = en: meeting minutes',
+  glossaryCount: (count) => (count ? n(count, 'entrada', 'entradas') : 'Ninguno todavía'),
+  glossaryTooMuch:
+    'Es demasiado: como máximo 100 líneas, 200 caracteres en cada una y 4000 en total.',
   react: 'Reaccionar',
   more: 'Más',
   miniWindow: 'Miniventana',

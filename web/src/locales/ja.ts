@@ -188,6 +188,12 @@ export default {
   shareScreen: '画面を共有',
   captions: '字幕',
   raiseHand: '手を挙げる',
+  glossary: '名前と用語',
+  glossaryHint:
+    '1行に1つずつ書きます。名前だけならそのまま残ります。「= 訳語」はすべての言語に、「= en: 訳語」は英語だけに使われます。',
+  glossaryExample: 'Cloud Run\n議事録 = en: meeting minutes',
+  glossaryCount: (count) => (count ? `${count} 件` : 'まだありません'),
+  glossaryTooMuch: '多すぎます。100行まで、1行200文字まで、全体で4,000文字までです。',
   react: 'リアクション',
   more: 'その他',
   miniWindow: 'ミニウィンドウ',

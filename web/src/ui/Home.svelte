@@ -1,12 +1,22 @@
 <script lang="ts">
-  import { ArrowRight, CalendarDays, History, SlidersHorizontal, Video, X } from '@lucide/svelte'
+  import {
+    ArrowRight,
+    CalendarDays,
+    History,
+    Pencil,
+    SlidersHorizontal,
+    Video,
+    X,
+  } from '@lucide/svelte'
   import { createRoom, roomIdFrom, type ApiError, type ServerConfig } from '../lib/api'
   import { flagOf } from '../lib/flags'
+  import { entries } from '../lib/glossary'
   import { i18n } from '../lib/i18n.svelte'
   import { route } from '../lib/route.svelte'
   import { forgetRoom, ownRooms, rememberRoom } from '../lib/settings.svelte'
   import Backdrop from './Backdrop.svelte'
   import Example from './Example.svelte'
+  import GlossaryDialog from './GlossaryDialog.svelte'
   import Menu from './Menu.svelte'
   import Password from './Password.svelte'
   import TopBar from './TopBar.svelte'
@@ -16,11 +26,14 @@
   let name = $state('')
   let password = $state('')
   let lobby = $state(false)
+  let glossary = $state('')
+  let writing = $state(false)
   let createKey = $state('')
   let busy = $state(false)
   let error = $state<string | null>(null)
   let link = $state('')
   let linkError = $state(false)
+  let card = $state<HTMLElement>()
 
   /** Flags that stand for all the others */
   const SOME = ['en', 'zh-Hans', 'hi', 'es', 'ar', 'fr', 'tr']
@@ -48,7 +61,7 @@
     busy = true
     error = null
     try {
-      const room = await createRoom({ name, password, lobby, createKey })
+      const room = await createRoom({ name, password, lobby, glossary, createKey })
       rememberRoom({ id: room.id, name: name.trim(), hostKey: room.hostKey, at: Date.now() })
       route.go(`/r/${room.id}`)
     } catch (e) {
@@ -93,7 +106,7 @@
         {/if}
       </div>
 
-      <div class="card">
+      <div class="card" bind:this={card}>
         <form onsubmit={start} novalidate>
           {#if config.needsCreateKey}
             <div class="field">
@@ -133,6 +146,24 @@
                       bind:value={password}
                     />
                   </div>
+                  {#if config.speech || config.text}
+                    <div class="terms">
+                      <span>
+                        {i18n.m.glossary}
+                        <small>{i18n.m.glossaryCount(entries(glossary))}</small>
+                      </span>
+                      <button
+                        type="button"
+                        class="icon-button"
+                        aria-haspopup="dialog"
+                        aria-label="{i18n.m.change}: {i18n.m.glossary}"
+                        data-tip={i18n.m.change}
+                        onclick={() => (writing = true)}
+                      >
+                        <Pencil size={17} />
+                      </button>
+                    </div>
+                  {/if}
                   <label class="switch">
                     {i18n.m.approveGuests}
                     <input type="checkbox" role="switch" bind:checked={lobby} />
@@ -210,6 +241,18 @@
     </section>
     <div class="show"><Example /></div>
   </main>
+  <!-- The options close when it opens, so the focus goes back to their button. -->
+  <GlossaryDialog
+    value={glossary}
+    onsave={(text) => (glossary = text)}
+    bind:open={
+      () => writing,
+      (open) => {
+        writing = open
+        if (!open) card?.querySelector<HTMLElement>('.square')?.focus()
+      }
+    }
+  />
   <footer>
     {#if !config.speech}
       <p>{i18n.m.noSpeech}</p>
@@ -362,6 +405,18 @@
     inline-size: 20rem;
     max-inline-size: 100%;
     padding: 0.75rem;
+  }
+  .terms {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    line-height: 1.3;
+  }
+  .terms small {
+    display: block;
+    color: var(--text-soft);
+    font-size: 0.8125rem;
   }
   ul {
     display: grid;
