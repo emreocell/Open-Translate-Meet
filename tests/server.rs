@@ -2686,8 +2686,8 @@ async fn a_page_that_closes_holds_its_seat_for_a_short_while() {
     ada.wait(away(false)).await;
 
     again.send(json!({ "type": "away" })).await;
-    drop(again);
     ada.wait(away(true)).await;
+    drop(again);
     let begun = std::time::Instant::now();
     sleep(Duration::from_secs(8)).await;
     for message in ada.until_pong().await {
