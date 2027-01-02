@@ -46,6 +46,16 @@ fn free_port() -> u16 {
 
 impl Server {
     async fn start(settings: &[(&str, &str)]) -> Self {
+        for _ in 0..3 {
+            if let Some(server) = Self::try_start(settings).await {
+                return server;
+            }
+        }
+        panic!("the server did not start");
+    }
+
+    /// Nothing when something else took the free port in the meantime
+    async fn try_start(settings: &[(&str, &str)]) -> Option<Self> {
         let addr = SocketAddr::from(([127, 0, 0, 1], free_port()));
         let data = std::env::temp_dir().join(format!("otm-test-{}", addr.port()));
         let mut command = Command::new(env!("CARGO_BIN_EXE_otm"));
@@ -67,17 +77,21 @@ impl Server {
             data,
         };
         for _ in 0..100 {
-            // Without a limit, Windows retries a refused connection for two seconds.
-            let connect = timeout(Duration::from_millis(200), TcpStream::connect(addr));
-            if matches!(connect.await, Ok(Ok(_))) {
-                return server;
-            }
             if let Some(status) = server.process.try_wait().unwrap() {
-                panic!("the server stopped: {status}");
+                eprintln!("the server stopped: {status}");
+                return None;
+            }
+            // A connection alone proves nothing: on Linux it can even reach itself. And without a
+            // limit, Windows retries a refused one for two seconds.
+            let health = http().get(server.url("/health")).send();
+            if let Ok(Ok(answer)) = timeout(Duration::from_millis(500), health).await
+                && answer.status() == StatusCode::OK
+            {
+                return Some(server);
             }
             sleep(Duration::from_millis(50)).await;
         }
-        panic!("the server did not start");
+        None
     }
 
     fn url(&self, path: &str) -> String {
