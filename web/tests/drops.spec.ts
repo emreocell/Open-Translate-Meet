@@ -121,9 +121,13 @@ test('a password set in the last moment is asked for', async ({ browser, page })
   await send({ type: 'password', password: null })
   await expect(page.getByRole('button', { name: 'Leave' })).toBeVisible()
   await field.fill('')
+  const inside = bora.getByRole('button', { name: 'Leave' })
   await expect(async () => {
-    await bora.getByRole('button', { name: 'Join now' }).click({ timeout: 1000 })
-    await expect(bora.getByRole('button', { name: 'Leave' })).toBeVisible({ timeout: 1000 })
+    // On a busy computer the last try may still be on its way in.
+    if (!(await inside.isVisible())) {
+      await bora.getByRole('button', { name: 'Join now' }).click({ timeout: 1000 })
+    }
+    await expect(inside).toBeVisible({ timeout: 1000 })
   }).toPass()
 })
 
