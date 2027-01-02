@@ -277,3 +277,33 @@ describe('coming back after a lost connection', () => {
     expect(call.status).toBe('waiting')
   })
 })
+
+describe('a page that goes away', () => {
+  it('says so, but only from a seat', () => {
+    const { call, join } = setup()
+    call.join('abc-defg-hij', { ...hello })
+    socket().open()
+    call.away()
+    join()
+    call.away()
+    const sent = FakeSocket.all.flatMap((s) => s.sent.map((m) => m.type))
+    expect(sent.filter((type) => type === 'away')).toHaveLength(1)
+  })
+
+  it('takes its seat again when the browser brings it back as it was', () => {
+    const { call, join, welcome } = setup()
+    join()
+    call.away()
+    const old = socket()
+    call.revive()
+    expect(old.readyState).toBe(3)
+    expect(call.status).toBe('reconnecting')
+    socket().open()
+    expect(socket().sent[0]).toMatchObject({ type: 'join', resume: 'seat-1' })
+    welcome()
+    expect(call.status).toBe('live')
+    call.leave()
+    call.revive()
+    expect(call.status).toBe('over')
+  })
+})

@@ -358,6 +358,19 @@ export class Call {
     this.#connect()
   }
 
+  /** The page closes or loads again. Otherwise the others look at a frozen picture for a while. */
+  away() {
+    if (this.status === 'live') this.send({ type: 'away' })
+  }
+
+  /** The browser kept this page aside and shows it again. Its connections did not survive that. */
+  revive() {
+    if (this.status === 'idle' || this.status === 'over') return
+    if (this.status === 'live') this.status = 'reconnecting'
+    clearTimeout(this.#retry)
+    this.#connect()
+  }
+
   #closeConnection() {
     clearInterval(this.#ping)
     clearInterval(this.#measuring)

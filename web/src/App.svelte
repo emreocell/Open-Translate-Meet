@@ -76,6 +76,7 @@
   }
 </script>
 
+<svelte:window onpagehide={() => call.away()} onpageshow={(e) => e.persisted && call.revive()} />
 <svelte:head><title>{titled(title, attention.waiting)}</title></svelte:head>
 <Tips />
 

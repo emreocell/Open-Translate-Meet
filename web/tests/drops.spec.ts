@@ -225,3 +225,20 @@ const chatLine = {
   lang: 'en',
   translations: {},
 }
+
+test('a page that the browser kept aside takes its seat again', async ({ browser, page }) => {
+  await tapped(page)
+  const { id, url } = await room(page)
+  await join(page, url, 'Ada')
+  const bora = await guest(browser, id, 'Bora')
+  const leave = (kind: string) =>
+    bora.evaluate((kind) => dispatchEvent(new PageTransitionEvent(kind, { persisted: true })), kind)
+  await leave('pagehide')
+  expect(await bora.evaluate(() => (window as any).sent)).toContainEqual({ type: 'away' })
+  await leave('pageshow')
+  await expect.poll(() => bora.evaluate(() => (window as any).sockets.length)).toBe(2)
+  await expect(bora.getByText('Reconnecting…')).toHaveCount(0)
+  await expect(button(bora, 'Microphone')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button(page, 'People')).toHaveAccessibleName('People, 2')
+  await expect(page.getByText('Bora left')).toHaveCount(0)
+})
