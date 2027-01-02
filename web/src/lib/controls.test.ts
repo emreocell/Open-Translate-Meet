@@ -107,6 +107,7 @@ describe('keyboard', () => {
     altKey: false,
     shiftKey: false,
     isComposing: false,
+    keyCode: 0,
     getModifierState: (key) => key === 'AltGraph' && !!over.graph,
     ...over,
   })
@@ -130,6 +131,8 @@ describe('keyboard', () => {
     expect(action({ key: '?', code: 'Slash', shiftKey: true }, 'layer')).toBeNull()
     expect(action({ key: 'c', code: 'KeyC', altKey: true }, 'typing')).toBeNull()
     expect(action({ key: ' ', code: 'Space', isComposing: true })).toBeNull()
+    // Safari, for the key that confirms a word
+    expect(action({ key: ' ', code: 'Space', keyCode: 229 })).toBeNull()
   })
 
   it('works on Turkish and Cyrillic keyboards', () => {

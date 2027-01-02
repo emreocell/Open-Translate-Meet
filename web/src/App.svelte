@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { getConfig, type ServerConfig } from './lib/api'
+  import { getConfig, getRoom, type ServerConfig } from './lib/api'
   import { badge, titled } from './lib/attention'
   import { attention } from './lib/attention.svelte'
   import { Call } from './lib/call.svelte'
@@ -9,15 +9,21 @@
   import { look } from './lib/look.svelte'
   import { Media } from './lib/media.svelte'
   import { route, shareAt, tellHost } from './lib/route.svelte'
-  import { settings } from './lib/settings.svelte'
+  import { claim, hold, keep, tabName, take, type Kept, type Panel } from './lib/seat'
+  import { device, hostKeyFor, settings } from './lib/settings.svelte'
   import Home from './ui/Home.svelte'
   import Lobby from './ui/Lobby.svelte'
   import Over from './ui/Over.svelte'
   import Room from './ui/Room.svelte'
   import Tips from './ui/Tips.svelte'
+  import Wave from './ui/Wave.svelte'
 
   let config = $state.raw<ServerConfig | null>(null)
   let offline = $state(false)
+  let panel = $state<Panel | null>(null)
+  /** What this page left for itself when it was loaded again in the middle of a meeting */
+  const kept = take(route.now.room)
+  let returning = $state(!!kept)
 
   async function load() {
     offline = false
@@ -32,6 +38,7 @@
       call.stun = loaded.stun
       config = loaded
       shareAt(loaded.address)
+      if (kept && returning) void comeBack(kept)
     } catch {
       offline = true
     }
@@ -45,8 +52,61 @@
     call.status === 'over' && call.reason !== 'password' && call.reason !== 'invalid',
   )
 
+  /** While the server holds a seat for a page that went away, its door is open. */
+  const HELD = 10_000
+
+  async function comeBack(kept: Kept) {
+    const { room, at, seat, mic, camera } = kept
+    if (await claim(kept)) {
+      const { name, lang, spoken = null, interpret, captions } = seat.hello
+      Object.assign(settings, { name, lang, spoken, interpret, captions })
+      media.micOn = mic
+      media.cameraOn = camera
+      panel = kept.panel
+      const hostKey = hostKeyFor(room)
+      // Later the door counts again, and the page before the meeting has what it asks for.
+      const open = Date.now() - at < HELD || !!hostKey || (await isOpen(room))
+      if (open && route.now.room === room) {
+        void media.start()
+        call.join(room, { ...seat.hello, hostKey, device }, seat)
+        return
+      }
+    }
+    returning = false
+  }
+
+  const isOpen = (room: string) =>
+    getRoom(room).then(
+      (r) => !r.needsPassword && !r.lobby && !r.locked,
+      () => false,
+    )
+
+  $effect(() => {
+    if (call.status !== 'idle' && call.status !== 'joining') returning = false
+    if (call.status === 'live') hold()
+  })
+
+  function hide() {
+    const { seat } = call
+    const room = route.now.room
+    // "Connection lost" is no goodbye, and a reload is what people try then.
+    const stays = inCall || (over && call.reason === 'offline')
+    if (stays && seat && room) {
+      const { micOn: mic, cameraOn: camera } = media
+      keep({ room, at: Date.now(), tab: tabName(), seat, mic, camera, panel })
+    } else if (returning && kept) keep(kept)
+    call.away()
+  }
+
+  function show(event: PageTransitionEvent) {
+    if (!event.persisted) return
+    take(null)
+    call.revive()
+  }
+
   // Moving to another page ends the call.
   $effect(() => {
+    if (!route.now.room) returning = false
     if (!route.now.room && call.status !== 'idle') {
       if (call.status !== 'over') call.leave()
       media.stop()
@@ -76,6 +136,7 @@
   }
 </script>
 
+<svelte:window onpagehide={hide} onpageshow={show} />
 <svelte:head><title>{titled(title, attention.waiting)}</title></svelte:head>
 <Tips />
 
@@ -85,11 +146,16 @@
     <p>{i18n.m.serverOfflineHint}</p>
     <button class="button primary" onclick={load}>{i18n.m.tryAgain}</button>
   </main>
+{:else if returning}
+  <main class="message back">
+    <Wave />
+    <p role="status">{i18n.m.comingBack}</p>
+  </main>
 {:else if config}
   {#if !route.now.room}
     <Home {config} />
   {:else if inCall}
-    <Room {call} {media} {config} />
+    <Room {call} {media} {config} bind:panel />
   {:else if over}
     <Over {call} {again} />
   {:else}
@@ -111,5 +177,15 @@
   }
   p {
     color: var(--text-soft);
+  }
+  /* Looks like the meeting, which is always dark. Most of the time it is there before this shows. */
+  .back {
+    color-scheme: dark;
+    background: var(--bg);
+    color: var(--accent-text);
+    font-size: 1.125rem;
+  }
+  .back > :global(*) {
+    animation: appear 400ms 300ms backwards;
   }
 </style>

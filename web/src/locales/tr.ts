@@ -118,6 +118,12 @@ export default {
   muted: 'Sessizde',
   micOn: 'Mikrofon açık',
   reconnecting: 'Yeniden bağlanıyor…',
+  notSent: 'Bağlantı kesik olduğu için gönderilmedi. Yazdığın burada duruyor.',
+  notesReady: 'Notlar hazır.',
+  passwordNow: 'Bu toplantıya parola konmuş. Katılmak için parolayı yaz.',
+  comingBack: 'Toplantıya geri dönülüyor…',
+  needsClick:
+    'Sayfa yenilendi. Her şeyin eskisi gibi çalışması için tarayıcı bir tıklama bekliyor.',
   languageAndSound: 'Dil ve tercüman',
   originalVolume: 'Tercüman konuşurken asıl sesin yüksekliği',
   captionSize: 'Altyazı boyutu',

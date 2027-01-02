@@ -183,6 +183,8 @@ export type ClientMessage =
   | { type: 'deleteChat'; id: number }
   | { type: 'looked'; token: number; image?: string | undefined }
   | { type: 'ping' }
+  /** The page closes or loads again. The seat stays free for its return for a moment */
+  | { type: 'away' }
   | { type: 'leave' }
   | { type: 'admit'; id: PeerId; ok: boolean }
   /** Without an id it is for every guest */

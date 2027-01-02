@@ -121,6 +121,12 @@ export default {
   muted: 'Micro coupé',
   micOn: 'Micro activé',
   reconnecting: 'Reconnexion…',
+  notSent: 'Message non envoyé : la connexion est interrompue. Votre texte reste ici.',
+  notesReady: 'Les notes sont prêtes.',
+  passwordNow: 'Cette réunion a maintenant un mot de passe. Saisissez-le pour la rejoindre.',
+  comingBack: 'Retour à la réunion…',
+  needsClick:
+    'Le navigateur attend un clic pour que tout refonctionne comme avant l’actualisation.',
   languageAndSound: 'Langue et interprète',
   originalVolume: 'Voix originale sous l’interprète',
   captionSize: 'Taille des sous-titres',

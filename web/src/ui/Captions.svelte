@@ -33,7 +33,8 @@
   const visible = $derived(
     call.lines
       .slice(-6)
-      .filter((line) => line.speaker !== call.me)
+      // What was said before the server started over is history, too.
+      .filter((line) => line.id > 0 && line.speaker !== call.me)
       .map((line) => ({ line, ...shown(line, settings.lang ?? 'en') }))
       .filter((c) => c.text)
       .filter((c) => now - freshness(c.line.id, c.text) < KEEP)

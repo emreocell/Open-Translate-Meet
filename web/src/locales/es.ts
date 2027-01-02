@@ -122,6 +122,12 @@ export default {
   muted: 'Silenciado',
   micOn: 'Micrófono activado',
   reconnecting: 'Reconectando…',
+  notSent: 'No se envió porque se cortó la conexión. Tu texto sigue aquí.',
+  notesReady: 'Las notas están listas.',
+  passwordNow: 'Esta reunión ahora tiene contraseña. Escríbela para unirte.',
+  comingBack: 'Volviendo a la reunión…',
+  needsClick:
+    'El navegador necesita un clic para que todo funcione como antes de recargar la página.',
   languageAndSound: 'Idioma e intérprete',
   originalVolume: 'Voz original bajo el intérprete',
   captionSize: 'Tamaño de los subtítulos',

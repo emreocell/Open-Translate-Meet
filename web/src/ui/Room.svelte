@@ -45,6 +45,7 @@
   import { page } from '../lib/page.svelte'
   import { canRecord, Recorder } from '../lib/recorder.svelte'
   import { roomLink, route } from '../lib/route.svelte'
+  import type { Panel } from '../lib/seat'
   import { settings } from '../lib/settings.svelte'
   import { chime } from '../lib/sounds'
   import { same } from '../lib/stage'
@@ -74,14 +75,20 @@
   import ViewDialog from './ViewDialog.svelte'
   import Wave from './Wave.svelte'
 
-  let { call, media, config }: { call: Call; media: Media; config: ServerConfig } = $props()
-
-  type Panel = 'people' | 'chat' | 'transcript'
+  let {
+    call,
+    media,
+    config,
+    panel = $bindable(),
+  }: { call: Call; media: Media; config: ServerConfig; panel: Panel | null } = $props()
 
   const notices = new Notices()
   // Whoever comes first sees the way in for the others, where it does not cover the picture.
-  const first = untrack(() => !call.others.length) && innerWidth >= 1000 && !route.now.embedded
-  let panel = $state<Panel | null>(first ? 'people' : null)
+  const returned = untrack(() => call.returned)
+  const first =
+    !returned && untrack(() => !call.others.length) && innerWidth >= 1000 && !route.now.embedded
+  // After a reload the one that was open before is open again.
+  if (!returned) panel = first ? 'people' : null
   let side = $state<HTMLElement>()
   const openers: Partial<Record<Panel, HTMLElement>> = {}
   /** The newest message this person has had in front of them */
@@ -298,6 +305,16 @@
       case 'blocked':
         notices.add(m.blocked, { sticky: true })
         break
+      case 'notes':
+        // The open panel shows them by itself.
+        if (panel === 'transcript') break
+        notices.add(m.notesReady, {
+          action: {
+            label: m.open,
+            run: () => panel !== 'transcript' && open('transcript'),
+          },
+        })
+        break
       case 'chat':
         if (panel === 'chat' && !page.hidden) break
         chime('chat')
@@ -315,7 +332,9 @@
   })
 
   $effect(() => {
-    if (panel === 'chat' && !page.hidden) seen = call.chat.at(-1)?.id ?? 0
+    const last = call.chat.at(-1)?.id ?? 0
+    // A server that starts over counts its messages from one again.
+    if ((panel === 'chat' && !page.hidden) || last < untrack(() => seen)) seen = last
   })
   $effect(() => {
     attention.waiting = unread + call.knocking.length
@@ -347,12 +366,24 @@
   $effect(() => {
     if (media.flipFailed) notices.add(i18n.m.flipFailed[media.flipFailed])
   })
-  let known = untrack(() => ({ mic: media.micProblem, camera: media.cameraProblem }))
+  // There is no such page after a reload.
+  let known = returned
+    ? { mic: null, camera: null }
+    : untrack(() => ({ mic: media.micProblem, camera: media.cameraProblem }))
   $effect(() => {
     const { micProblem: mic, cameraProblem: camera } = media
-    if (mic && mic !== known.mic) notices.add(i18n.m.mediaProblems[mic])
-    if (camera && camera !== known.camera) notices.add(i18n.m.cameraProblems[camera])
+    const before = known
     known = { mic, camera }
+    untrack(() => {
+      if (mic && mic !== before.mic) {
+        if (mic !== 'missing' && waits()) blocked(() => void turnOn('mic'))
+        else notices.add(i18n.m.mediaProblems[mic])
+      }
+      if (camera && camera !== before.camera) {
+        if (camera !== 'missing' && waits()) blocked(() => void turnOn('camera'))
+        else notices.add(i18n.m.cameraProblems[camera])
+      }
+    })
   })
 
   // Talking without being heard is the most common accident in meetings.
@@ -391,14 +422,19 @@
     })
   })
 
+  /** Whether the browser may still want a click on a page that was loaded again */
+  const waits = () => returned && !navigator.userActivation?.hasBeenActive
+
   let unblock: (() => void)[] = []
+  /** One button for all that the browser holds back */
   function blocked(retry: () => void) {
     unblock.push(retry)
     const run = () => {
       unblock.forEach((r) => r())
       unblock = []
     }
-    notices.add(i18n.m.soundBlocked, { sticky: true, action: { label: i18n.m.turnOn, run } })
+    const text = waits() ? i18n.m.needsClick : i18n.m.soundBlocked
+    notices.add(text, { sticky: true, action: { label: i18n.m.turnOn, run } })
   }
 
   async function shareScreen() {
@@ -495,6 +531,18 @@
     if (!touch && mayTalk) void untrack(() => media.readyMic())
   })
 
+  // A page that goes away must not come back with a microphone that only the space bar had opened.
+  // Early, before the page writes down what was on.
+  $effect(() => {
+    const stop = () => {
+      if (!talk.active) return
+      talk.forget()
+      void media.setMic(false, false)
+    }
+    addEventListener('pagehide', stop, { capture: true })
+    return () => removeEventListener('pagehide', stop, { capture: true })
+  })
+
   let pointed = false
   function keydown(event: KeyboardEvent) {
     if (/^(Tab|Arrow|Home|End)/.test(event.key)) pointed = false
@@ -541,7 +589,7 @@
     spoke = talk.active
     was = { mic, camera }
   })
-  chime('enter')
+  if (!returned) chime('enter')
   $effect(() => () => chime('exit'))
 
   // Screens must not go dark in the middle of a meeting.
@@ -1180,6 +1228,8 @@
     position: absolute;
     inset-block-start: 3.5rem;
     inset-inline: 1rem;
+    /* A question or a warning must not hide behind a small picture or an open panel. */
+    z-index: 6;
     display: grid;
     justify-items: center;
     gap: 0.5rem;
@@ -1252,9 +1302,7 @@
       border-radius: 0;
       background: var(--bg);
     }
-    /* A question or a warning must not hide behind an open panel. */
     .notices {
-      z-index: 6;
       inset-block-start: calc(3.5rem + env(safe-area-inset-top));
     }
     header {

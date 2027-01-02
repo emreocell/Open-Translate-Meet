@@ -2,6 +2,7 @@
   import { EllipsisVertical, SendHorizontal, Trash2 } from '@lucide/svelte'
   import type { Call } from '../lib/call.svelte'
   import { clock, i18n } from '../lib/i18n.svelte'
+  import { composing } from '../lib/keys'
   import { settings } from '../lib/settings.svelte'
   import { shown } from '../lib/transcript'
   import Menu from './Menu.svelte'
@@ -11,6 +12,9 @@
   let text = $state('')
   const allowed = $derived(call.self?.may.chat ?? true)
   let list: HTMLElement
+  /** Tried without a connection. The text stays until it can go out. */
+  let held = $state(false)
+  const unsent = $derived(held && call.status !== 'live')
   let originals = $state<Record<number, boolean>>({})
 
   // Follow new messages, unless someone scrolled up to read.
@@ -24,14 +28,15 @@
   function send(event?: Event) {
     event?.preventDefault()
     if (!text.trim() || !allowed) return
-    call.send({ type: 'chat', text })
+    held = call.status !== 'live' || !call.send({ type: 'chat', text })
+    if (held) return
     text = ''
     follow = true
   }
 
   function keys(event: KeyboardEvent) {
     // Enter also confirms a word in Japanese or Chinese input, and must not send then.
-    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) send(event)
+    if (event.key === 'Enter' && !event.shiftKey && !composing(event)) send(event)
   }
 
   /** Splits out links, so they can be clicked without ever treating text as HTML. */
@@ -65,7 +70,7 @@
             {#if link}<a href={part} target="_blank" rel="noreferrer">{part}</a>{:else}{part}{/if}
           {/each}
         </p>
-        {#if mine || call.isHost}
+        {#if message.id > 0 && (mine || call.isHost)}
           <Menu
             label={mine ? i18n.m.yourMessageActions : i18n.m.messageActions(message.name)}
             hint={false}
@@ -97,6 +102,7 @@
     <p class="empty">{call.features.text ? i18n.m.chatEmptyTranslated : i18n.m.chatEmpty}</p>
   {/each}
 </div>
+{#if unsent}<p class="error unsent" id="unsent" role="alert">{i18n.m.notSent}</p>{/if}
 <form onsubmit={send}>
   <textarea
     class="input"
@@ -106,6 +112,7 @@
     placeholder={allowed ? i18n.m.writeMessage : i18n.m.notAllowed.chat}
     readonly={!allowed}
     aria-disabled={!allowed}
+    aria-describedby={unsent ? 'unsent' : undefined}
     bind:value={text}
     onkeydown={keys}></textarea>
   <button
@@ -200,6 +207,9 @@
     max-inline-size: 16rem;
     color: var(--text-soft);
     text-align: center;
+  }
+  .unsent {
+    padding: 0.5rem 1rem;
   }
   form {
     display: flex;

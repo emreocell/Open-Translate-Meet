@@ -368,6 +368,8 @@ test('a new name reaches everybody and stays', async ({ browser, page }) => {
   await bora.getByRole('dialog').getByLabel('Your name').fill('Bora K.')
   await bora.keyboard.press('Enter')
   await expect(tile(page, 'Bora K.')).toBeVisible()
+  await bora.getByRole('button', { name: 'Leave' }).click()
+  await expect(bora.getByRole('heading', { name: 'You left' })).toBeVisible()
   await bora.goto(url)
   await expect(bora.getByLabel('Your name')).toHaveValue('Bora K.')
 })

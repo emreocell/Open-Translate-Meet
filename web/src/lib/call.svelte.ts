@@ -1,5 +1,6 @@
 import { SvelteMap } from 'svelte/reactivity'
 import { economy, FINE, isBad, judge, layer, read, type Health, type Totals } from './connection'
+import { archive, merge, overlaps } from './history'
 import { manages, messageFor, type Action } from './hosting'
 import { reachable } from './ice'
 import { Looks } from './looks.svelte'
@@ -46,11 +47,20 @@ export type CallEvent =
   | { kind: 'look'; by: string; screen: boolean }
   /** An AI got a picture of somebody */
   | { kind: 'looked'; agent: PeerId; by: string; person: Person; screen: boolean }
+  | { kind: 'notes' }
   /** The network lets no sound or pictures through */
   | { kind: 'blocked' }
 
 type Device = Exclude<Power, 'chat'>
 const DEVICES: Device[] = ['mic', 'camera', 'screen']
+
+/** What a page needs to sit down in the very same seat again */
+export interface Seat {
+  resume: string
+  hello: Hello
+  /** What the server knew to be on */
+  had: Record<Device, boolean>
+}
 
 export interface Reaction {
   key: number
@@ -58,6 +68,17 @@ export interface Reaction {
   emoji: string
 }
 
+interface Notes {
+  busy: boolean
+  text: string | null
+  error: string | null
+  /** They came, and nobody has seen them yet */
+  fresh: boolean
+}
+const noNotes = (): Notes => ({ busy: false, text: null, error: null, fresh: false })
+
+const MAX_LINES = 1000
+const MAX_CHAT = 500
 const SCREEN_BITRATE = 2_500_000
 const PING_EVERY = 10_000
 /** The server answers pings, so silence means the connection is dead. */
@@ -88,12 +109,10 @@ export class Call {
   blocked = $state<Blocked[]>([])
   speaking = $state<PeerId[]>([])
   reactions = $state<Reaction[]>([])
-  notes = $state<{ busy: boolean; text: string | null; error: string | null }>({
-    busy: false,
-    text: null,
-    error: null,
-  })
+  notes = $state<Notes>(noNotes())
   agentKey = $state<string | null>(null)
+  /** This page was loaded again in the middle of the meeting */
+  returned = $state(false)
   /** While waiting at the door: whether somebody is there who could open it */
   attended = $state(true)
   /** The person a dialog is open about */
@@ -127,6 +146,10 @@ export class Call {
   #url = ''
   #hello: Hello | null = null
   #resume: string | undefined
+  /** Whether the server has let us in since `join` */
+  #seated = false
+  /** From the page before a reload */
+  #had: Seat['had'] | undefined
   #socket: WebSocket | null = null
   #pc: RTCPeerConnection | null = null
   /** Media connections that failed in a row */
@@ -170,12 +193,16 @@ export class Call {
     return this.streams.get(`${id}:${track}`)
   }
 
-  join(room: string, hello: Hello) {
+  /** With a seat it goes on where the page before a reload was. */
+  join(room: string, hello: Hello, seat?: Seat) {
     const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/rooms/${room}/ws`
-    if (url !== this.#url) this.saving = false
+    if (url !== this.#url) this.#forget()
     this.#url = url
     this.#hello = hello
-    this.#resume = undefined
+    this.#resume = seat?.resume
+    this.#had = seat?.had
+    this.#seated = false
+    this.returned = !!seat
     this.#lostAt = 0
     this.reason = null
     this.status = 'joining'
@@ -196,8 +223,44 @@ export class Call {
     this.#finish('left')
   }
 
-  send(message: ClientMessage) {
-    if (this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(JSON.stringify(message))
+  get seat(): Seat | null {
+    const { self } = this
+    if (!self || !this.#resume || !this.#hello) return null
+    // The rest is a secret, or this browser knows it anyway.
+    const { name, lang, spoken, interpret, captions } = this.#hello
+    const { mic, camera, screen } = self
+    return {
+      resume: this.#resume,
+      hello: { name, lang, spoken, interpret, captions },
+      had: { mic, camera, screen },
+    }
+  }
+
+  /** Nothing of one meeting may show up in the next. */
+  #forget() {
+    this.me = 0
+    this.room = null
+    this.people = []
+    this.lines = []
+    this.chat = []
+    this.notes = noNotes()
+    this.agentKey = null
+    this.knocking = []
+    this.blocked = []
+    this.reactions = []
+    this.attended = true
+    this.saving = false
+    this.interpreters.clear()
+    this.looks.forget()
+    this.#want.clear()
+    this.#recording = false
+  }
+
+  /** Returns whether it went out. Without a connection it is lost, and whoever wrote it has to know. */
+  send(message: ClientMessage): boolean {
+    if (this.#socket?.readyState !== WebSocket.OPEN) return false
+    this.#socket.send(JSON.stringify(message))
+    return true
   }
 
   /** Says how large someone's video is shown in one place, so the server sends no more than that. */
@@ -243,26 +306,23 @@ export class Call {
   act(action: Action, person: Person) {
     const message = messageFor(action, person)
     if (message) {
-      this.send(message)
-      this.onevent({ kind: 'done', action, person })
+      if (this.send(message)) this.onevent({ kind: 'done', action, person })
     } else if (action === 'remove' || action === 'rename') {
       this.asking = { action, id: person.id }
     }
   }
 
   remove(person: Person, block: boolean) {
-    this.send({ type: 'remove', id: person.id, block })
+    if (!this.send({ type: 'remove', id: person.id, block })) return
     this.onevent({ kind: 'done', action: 'remove', person })
   }
 
   muteAll() {
-    this.send({ type: 'stop', what: 'mic' })
-    this.onevent({ kind: 'mutedAll' })
+    if (this.send({ type: 'stop', what: 'mic' })) this.onevent({ kind: 'mutedAll' })
   }
 
   lowerHands() {
-    this.send({ type: 'lowerHand' })
-    this.onevent({ kind: 'loweredHands' })
+    if (this.send({ type: 'lowerHand' })) this.onevent({ kind: 'loweredHands' })
   }
 
   setRules(change: Partial<Pick<RoomInfo, 'locked' | 'lobby' | 'allowed'>>) {
@@ -283,8 +343,7 @@ export class Call {
   }
 
   askNotes() {
-    this.notes = { busy: true, text: this.notes.text, error: null }
-    this.send({ type: 'notes' })
+    if (this.send({ type: 'notes' })) this.notes = { ...this.notes, busy: true, error: null }
   }
 
   // ---- Signaling ---------------------------------------------------------------------------
@@ -313,11 +372,11 @@ export class Call {
     if (socket !== this.#socket || this.status === 'over' || this.status === 'idle') return
     this.#closeConnection()
     this.#lostAt ||= Date.now()
-    if (!this.#resume && this.status === 'joining' && this.#attempt >= 2) {
+    if (!this.#seated && this.status === 'joining' && this.#attempt >= 2) {
       return this.#finish('offline')
     }
     if (Date.now() - this.#lostAt > GIVE_UP) return this.#finish('offline')
-    if (this.#resume) this.status = 'reconnecting'
+    if (this.#seated) this.status = 'reconnecting'
     const wait = Math.min(500 * 2 ** this.#attempt++, 8000)
     clearTimeout(this.#retry)
     this.#retry = window.setTimeout(() => this.#connect(), wait)
@@ -326,6 +385,19 @@ export class Call {
   /** Tries again right away, for example when the device comes back online. */
   reconnectNow() {
     if (this.status !== 'reconnecting') return
+    clearTimeout(this.#retry)
+    this.#connect()
+  }
+
+  /** The page closes or loads again. Otherwise the others look at a frozen picture for a while. */
+  away() {
+    if (this.status === 'live') this.send({ type: 'away' })
+  }
+
+  /** The browser kept this page aside and shows it again. Its connections did not survive that. */
+  revive() {
+    if (this.status === 'idle' || this.status === 'over') return
+    if (this.status === 'live') this.status = 'reconnecting'
     clearTimeout(this.#retry)
     this.#connect()
   }
@@ -367,24 +439,43 @@ export class Call {
       case 'waiting':
         this.status = 'waiting'
         this.attended = message.attended
+        // The line works again, so the next time it drops counts from the start.
+        this.#attempt = 0
+        this.#lostAt = 0
         break
       case 'refused':
       case 'removed':
         this.#finish(message.reason)
         break
       case 'welcome': {
-        // What the server knew before the connection broke, if it still is the same seat
-        const before = this.me === message.id ? this.self : undefined
-        this.me = message.id
+        // A restarted server gives the same numbers to others, so only the seat tells.
+        const same = message.resume === this.#resume
+        // What the server knew before the connection broke
+        const before = same ? (this.#seated ? this.self : this.#had) : undefined
         // A new seat can mean a new meeting, where the same ids belong to others.
-        if (message.resume !== this.#resume) this.looks.forget()
+        if (!same) this.looks.forget()
+        if (!same && !overlaps(this.lines, message.lines) && !overlaps(this.chat, message.chat)) {
+          const { me } = this
+          this.lines = archive(this.lines)
+          this.chat = archive(this.chat).map((c) => ({
+            ...c,
+            from: c.from === me ? message.id : -Math.abs(c.from),
+          }))
+          this.hearing.clear()
+          this.asking = null
+        }
+        this.me = message.id
         this.looks.drop()
         this.looks.keep(message.people.map((p) => p.id))
         this.#resume = message.resume
+        this.#seated = true
         this.room = message.room
         this.people = message.people
-        this.lines = message.lines
-        this.chat = message.chat
+        this.lines = merge(this.lines, message.lines, MAX_LINES)
+        this.chat = merge(this.chat, message.chat, MAX_CHAT)
+        // The answer may have been lost on the way.
+        this.notes.busy = false
+        if (!this.isHost) this.agentKey = null
         this.features = message.features
         this.knocking = message.knocking
         this.blocked = message.blocked
@@ -433,10 +524,10 @@ export class Call {
         this.interpreters.set(message.speaker, { state: message.state, same: message.same })
         break
       case 'line':
-        upsert(this.lines, message, 1000)
+        upsert(this.lines, message, MAX_LINES)
         break
       case 'chat': {
-        const isNew = upsert(this.chat, message, 500)
+        const isNew = upsert(this.chat, message, MAX_CHAT)
         if (isNew && message.from !== this.me) this.onevent({ kind: 'chat', chat: message })
         break
       }
@@ -490,7 +581,9 @@ export class Call {
           busy: false,
           text: message.text ?? this.notes.text,
           error: message.error,
+          fresh: !!message.text,
         }
+        if (message.text) this.onevent({ kind: 'notes' })
         break
       case 'agentKey':
         this.agentKey = message.key
@@ -516,7 +609,7 @@ export class Call {
    * After a lost connection, what the server no longer knows as on was turned off by a host in the
    * meantime, and must not come back by itself.
    */
-  #followRules(before: Person | undefined) {
+  #followRules(before: Seat['had'] | undefined) {
     const self = this.self
     if (!self) return
     for (const what of DEVICES) {

@@ -3,6 +3,7 @@
   import { tick } from 'svelte'
   import { search, type Choice } from '../lib/choices'
   import { i18n } from '../lib/i18n.svelte'
+  import { composing } from '../lib/keys'
 
   let {
     value = $bindable(),
@@ -96,7 +97,7 @@
   }
 
   function keys(event: KeyboardEvent) {
-    if (event.isComposing) return
+    if (composing(event)) return
     const inText = event.target === input
     const next = {
       ArrowDown: active + 1,

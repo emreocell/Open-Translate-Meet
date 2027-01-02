@@ -7,7 +7,7 @@ export type Focus = 'free' | 'typing' | 'control' | 'layer'
 
 export type Press = Pick<
   KeyboardEvent,
-  'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'isComposing'
+  'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'isComposing' | 'keyCode'
 > & { getModifierState(key: string): boolean }
 
 export const isMac = typeof navigator !== 'undefined' && /Mac|iP(hone|ad)/.test(navigator.platform)
@@ -21,9 +21,16 @@ function letter({ key, code }: Press, place: boolean) {
   return /^Key[A-Z]$/.test(code) ? code.slice(3).toLowerCase() : ''
 }
 
+/**
+ * Whether the key only confirms a word in Japanese or Chinese input. Safari says that the writing is
+ * over before it reports that key, and then only the old code 229 tells.
+ */
+export const composing = (event: Pick<KeyboardEvent, 'isComposing' | 'keyCode'>) =>
+  event.isComposing || event.keyCode === 229
+
 /** What a key press means in a meeting. */
 export function actionFor(press: Press, focus: Focus, mac = isMac): Action | null {
-  if (press.isComposing) return null
+  if (composing(press)) return null
   const { ctrlKey, metaKey, altKey, shiftKey, key, code } = press
   // On Turkish and many other keyboards AltGr writes signs like @ and €, and Windows reports it as
   // Ctrl and Alt together.

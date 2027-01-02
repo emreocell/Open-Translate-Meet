@@ -23,6 +23,8 @@ test('a meeting runs inside another site and reports back', async ({ page, baseU
   await expect(meeting.getByLabel('Your language')).toHaveText('Türkçe')
   await meeting.getByRole('button', { name: 'Join now' }).click()
   await expect(meeting.getByText('You are the first one here.')).toBeVisible()
+  // A reload of the site around it leads back into the meeting, and is reported, too.
+  await page.reload()
   await meeting.getByRole('button', { name: 'Leave' }).click()
   await expect
     .poll(() => page.evaluate(() => (window as any).events))

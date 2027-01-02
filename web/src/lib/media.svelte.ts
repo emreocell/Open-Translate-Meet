@@ -33,6 +33,10 @@ function listen(track: MediaStreamTrack, report: (loudness: number) => void): ()
   context.createMediaStreamSource(new MediaStream([track])).connect(analyser)
   const samples = new Float32Array(analyser.fftSize)
   const timer = setInterval(() => {
+    // Without a click since the page loaded, a browser may let it sleep.
+    if (context.state === 'suspended' && navigator.userActivation?.hasBeenActive) {
+      void context.resume()
+    }
     analyser.getFloatTimeDomainData(samples)
     const power = samples.reduce((sum, s) => sum + s * s, 0) / samples.length
     report(Math.min(1, Math.sqrt(power) * 7))
