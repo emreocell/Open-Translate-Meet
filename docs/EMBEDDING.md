@@ -40,6 +40,6 @@ Create rooms from your backend with the [REST API](BOTS.md#rest). Your page must
 Prefer a plain frame? Add `?embed=1` to the link and set the permissions yourself:
 
 ```html
-<iframe src="https://meet.example.com/r/abc-defg-hij?embed=1"
+<iframe src="https://meet.example.com/r/abc-defg-hij?embed=1" title="Team meeting"
         allow="camera; microphone; display-capture; autoplay; fullscreen"></iframe>
 ```

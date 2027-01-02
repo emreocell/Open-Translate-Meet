@@ -28,7 +28,8 @@
     VideoOff,
     X,
   } from '@lucide/svelte'
-  import { mount, unmount, untrack } from 'svelte'
+  import { mount, tick, unmount, untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import type { ServerConfig } from '../lib/api'
   import { attention } from '../lib/attention.svelte'
   import { covered } from '../lib/attention'
@@ -81,6 +82,8 @@
   // Whoever comes first sees the way in for the others, where it does not cover the picture.
   const first = untrack(() => !call.others.length) && innerWidth >= 1000 && !route.now.embedded
   let panel = $state<Panel | null>(first ? 'people' : null)
+  let side = $state<HTMLElement>()
+  const openers: Partial<Record<Panel, HTMLElement>> = {}
   /** The newest message this person has had in front of them */
   let seen = $state(untrack(() => call.chat.at(-1)?.id ?? 0))
   const unread = $derived(call.chat.filter((c) => c.id > seen && c.from !== call.me).length)
@@ -94,6 +97,9 @@
   let hideMe = $state(false)
   /** One picture fills the window */
   let full = $state(false)
+  /** As in the styles below: a panel covers the whole meeting then */
+  const narrow = new MediaQuery('width < 53rem')
+  const behind = $derived(!!panel && !full && narrow.current)
   let mini = $state.raw<Window | null>(null)
   let clockNow = $state(Date.now())
   /** The emoji someone points at, which then moves */
@@ -187,12 +193,23 @@
   $effect(() => {
     if (!greeting || !call.others.length) return
     greeting = false
-    if (untrack(() => panel) === 'people') panel = null
+    untrack(() => panel === 'people' && shut())
   })
 
   function open(next: Panel) {
     greeting = false
-    panel = panel === next ? null : next
+    if (panel === next) return shut()
+    panel = next
+    // The panel itself, not its text field: the space bar keeps opening the microphone, and a phone
+    // keeps its keyboard down. The next Tab is in the panel either way.
+    void tick().then(() => side?.focus({ preventScroll: true }))
+  }
+
+  /** Whoever was in the panel goes back to the button that opens it. */
+  function shut() {
+    const opener = side?.contains(document.activeElement) && panel ? openers[panel] : undefined
+    panel = null
+    if (opener) void tick().then(() => opener.focus())
   }
 
   function announce(event: CallEvent) {
@@ -598,7 +615,7 @@
   class={['room', { 'with-panel': panel, typing: keyboard.bottom, full }]}
   style:inset-block="{keyboard.top}px {keyboard.bottom}px"
 >
-  <header>
+  <header inert={behind}>
     <Logo size={24} />
     <h1>{call.room?.name || i18n.m.meeting}</h1>
     <button class="code" onclick={copyLink} data-tip={i18n.m.copyLink}>
@@ -623,7 +640,7 @@
     {/if}
   </header>
 
-  <main>
+  <main inert={behind}>
     <Stage
       {call}
       {media}
@@ -640,14 +657,14 @@
   </main>
 
   {#if panel}
-    <aside class="card" aria-label={i18n.m[panel]}>
+    <aside bind:this={side} class="card" tabindex="-1" aria-label={i18n.m[panel]}>
       <div class="panel-title">
         <h2>{i18n.m[panel]}</h2>
         <button
           class="icon-button"
           aria-label={i18n.m.close}
           data-tip={i18n.m.close}
-          onclick={() => (panel = null)}
+          onclick={shut}
         >
           <X />
         </button>
@@ -658,7 +675,7 @@
     </aside>
   {/if}
 
-  <footer>
+  <footer inert={behind}>
     <div class="side">
       <Menu
         label="{nativeName(settings.lang!)}, {i18n.m.languageAndSound}"
@@ -825,6 +842,7 @@
         data-tip={i18n.m.people}
         data-keys="{cap('Alt')} P"
         aria-keyshortcuts="Alt+P"
+        bind:this={openers.people}
         onclick={() => open('people')}
       >
         <Users /><span class="count">{call.people.length}</span>
@@ -836,6 +854,7 @@
         data-tip={i18n.m.chat}
         data-keys="{cap('Alt')} C"
         aria-keyshortcuts="Alt+C"
+        bind:this={openers.chat}
         onclick={() => open('chat')}
       >
         <MessageSquare />{#if unread}<span class="count new">{unread}</span>{/if}
@@ -846,6 +865,7 @@
           aria-pressed={panel === 'transcript'}
           aria-label={i18n.m.transcript}
           data-tip={i18n.m.transcript}
+          bind:this={openers.transcript}
           onclick={() => open('transcript')}
         >
           <ScrollText />
@@ -1052,6 +1072,9 @@
     margin-inline-end: 0.75rem;
     border-radius: var(--radius-l);
     overflow: hidden;
+  }
+  aside:focus-visible {
+    outline-offset: -2px;
   }
   .panel-title {
     display: flex;
