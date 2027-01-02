@@ -176,7 +176,7 @@
               <Settings />
             </button>
           </div>
-          <div class={['level', { off: !media.micOn }]}>
+          <div class={['level', { off: !media.micOn, asks: media.backgroundProblem }]}>
             <Wave on={media.level > 0.08} bars={5} />
             {#if media.flipFailed}
               <span class="error">{i18n.m.flipFailed[media.flipFailed]}</span>
@@ -403,6 +403,16 @@
   }
   .level.off :global(.wave) {
     color: inherit;
+  }
+  .level.asks {
+    flex-wrap: wrap;
+    padding-block: 0.625rem;
+  }
+  .level.asks :global(.wave) {
+    display: none;
+  }
+  .level.asks .error {
+    flex: 1 1 11rem;
   }
   form,
   fieldset {

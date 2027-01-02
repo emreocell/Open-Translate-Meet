@@ -191,6 +191,8 @@
   video {
     inline-size: 100%;
     aspect-ratio: 16 / 9;
+    /* Together with the backgrounds below it fits on a screen. */
+    max-block-size: 30dvb;
     border-radius: var(--radius);
     background: var(--coal-1);
     object-fit: cover;

@@ -39,16 +39,18 @@ export function paintInPage(
   void video.play().catch(() => {})
 
   let stopped = false
+  let last = 0
   const next = async (): Promise<Shot | null> => {
     do {
       // Nobody reports new pictures to a hidden page, so then the clock sets the pace.
-      if (document.hidden) await sleep(33)
+      if (document.hidden) await sleep(Math.max(1, last + 33 - performance.now()))
       else {
         const fresh = new Promise((resolve) => video.requestVideoFrameCallback(resolve))
         await Promise.race([fresh, sleep(100)])
       }
       if (stopped || lens.readyState === 'ended') return null
     } while (!video.videoWidth || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)
+    last = performance.now()
     return { source: video, width: video.videoWidth, height: video.videoHeight }
   }
 

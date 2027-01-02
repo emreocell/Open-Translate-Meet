@@ -104,7 +104,7 @@
       {:else if name === 'picture'}
         <img src={own} alt="" />
       {:else}
-        <UserRound size={30} fill="currentColor" strokeWidth={1} />
+        <UserRound fill="currentColor" strokeWidth={1} />
       {/if}
     </span>
     {i18n.m.backgrounds[name]}
@@ -147,6 +147,7 @@
 
 <style>
   fieldset {
+    container-type: inline-size;
     min-inline-size: 0;
   }
   legend {
@@ -169,6 +170,12 @@
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 0.75rem 0.625rem;
+  }
+  /* Names need the room in the dialog of a small phone. */
+  @container (width < 18rem) {
+    .grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
   }
   label,
   .add {
@@ -201,6 +208,7 @@
   .tile {
     display: grid;
     place-items: center;
+    inline-size: 100%;
     aspect-ratio: 16 / 10;
     min-block-size: 2.75rem;
     border-radius: var(--radius-s);
@@ -260,7 +268,9 @@
   .soft :global(svg),
   .strong :global(svg) {
     position: relative;
-    margin-block-end: -0.375rem;
+    inline-size: 42%;
+    block-size: auto;
+    margin-block-end: -5%;
     filter: drop-shadow(0 0 3px oklch(0.2 0.02 260 / 0.4));
   }
   input:checked + .tile {

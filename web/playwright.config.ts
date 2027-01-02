@@ -30,6 +30,7 @@ export default defineConfig({
         permissions: ['camera', 'microphone', 'clipboard-read', 'clipboard-write'],
         launchOptions: {
           args: [
+            '--mute-audio',
             '--use-fake-device-for-media-stream',
             '--use-fake-ui-for-media-stream',
             '--auto-select-desktop-capture-source=Entire screen',
@@ -47,6 +48,8 @@ export default defineConfig({
           firefoxUserPrefs: {
             'media.navigator.streams.fake': true,
             'media.navigator.permission.disabled': true,
+            // Its pretended microphone beeps, and nobody wants to hear that from the speakers.
+            'media.volume_scale': '0.0',
           },
         },
       },

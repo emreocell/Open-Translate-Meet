@@ -110,7 +110,7 @@ export default {
     flow: 'Farbfluss',
     lights: 'Stadtlichter',
     aurora: 'Polarlicht',
-    night: 'Sternennacht',
+    night: 'Sterne',
   },
   backgroundHint: 'Dein Bild wird auf diesem Gerät bearbeitet, bevor es jemand sieht.',
   pictureHint: 'Dein Bild bleibt auf diesem Gerät. Die anderen sehen es richtig herum.',
