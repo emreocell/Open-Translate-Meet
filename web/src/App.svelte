@@ -21,6 +21,7 @@
   let config = $state.raw<ServerConfig | null>(null)
   let offline = $state(false)
   let panel = $state<Panel | null>(null)
+  let meeting = $state<Room>()
   /** What this page left for itself when it was loaded again in the middle of a meeting */
   const kept = take(route.now.room)
   let returning = $state(!!kept)
@@ -87,6 +88,7 @@
   })
 
   function hide() {
+    meeting?.settle()
     const { seat } = call
     const room = route.now.room
     // "Connection lost" is no goodbye, and a reload is what people try then.
@@ -155,7 +157,7 @@
   {#if !route.now.room}
     <Home {config} />
   {:else if inCall}
-    <Room {call} {media} {config} bind:panel />
+    <Room bind:this={meeting} {call} {media} {config} bind:panel />
   {:else if over}
     <Over {call} {again} />
   {:else}

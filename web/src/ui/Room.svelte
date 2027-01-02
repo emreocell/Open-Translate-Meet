@@ -544,17 +544,15 @@
     if (!touch && mayTalk) void untrack(() => media.readyMic())
   })
 
-  // A page that goes away must not come back with a microphone that only the space bar had opened.
-  // Early, before the page writes down what was on.
-  $effect(() => {
-    const stop = () => {
-      if (!talk.active) return
-      talk.forget()
-      void media.setMic(false, false)
-    }
-    addEventListener('pagehide', stop, { capture: true })
-    return () => removeEventListener('pagehide', stop, { capture: true })
-  })
+  /**
+   * For the moment before the page goes. It must not come back with a microphone that only the space
+   * bar had opened.
+   */
+  export function settle() {
+    if (!talk.active) return
+    talk.forget()
+    void media.setMic(false, false)
+  }
 
   let pointed = false
   function keydown(event: KeyboardEvent) {
