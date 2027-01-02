@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - A new start page: an example meeting with four people, in the language of whoever looks at it.
 - The app speaks 13 languages. New are Arabic, Bengali, Chinese, French, German, Hindi, Indonesian, Japanese, Portuguese, Russian and Spanish.
