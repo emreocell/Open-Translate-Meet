@@ -298,6 +298,16 @@
       case 'blocked':
         notices.add(m.blocked, { sticky: true })
         break
+      case 'notes':
+        // The open panel shows them by itself.
+        if (panel === 'transcript') break
+        notices.add(m.notesReady, {
+          action: {
+            label: m.open,
+            run: () => panel !== 'transcript' && open('transcript'),
+          },
+        })
+        break
       case 'chat':
         if (panel === 'chat' && !page.hidden) break
         chime('chat')
@@ -315,7 +325,9 @@
   })
 
   $effect(() => {
-    if (panel === 'chat' && !page.hidden) seen = call.chat.at(-1)?.id ?? 0
+    const last = call.chat.at(-1)?.id ?? 0
+    // A server that starts over counts its messages from one again.
+    if ((panel === 'chat' && !page.hidden) || last < untrack(() => seen)) seen = last
   })
   $effect(() => {
     attention.waiting = unread + call.knocking.length
@@ -1180,6 +1192,8 @@
     position: absolute;
     inset-block-start: 3.5rem;
     inset-inline: 1rem;
+    /* A question or a warning must not hide behind a small picture or an open panel. */
+    z-index: 6;
     display: grid;
     justify-items: center;
     gap: 0.5rem;
@@ -1252,9 +1266,7 @@
       border-radius: 0;
       background: var(--bg);
     }
-    /* A question or a warning must not hide behind an open panel. */
     .notices {
-      z-index: 6;
       inset-block-start: calc(3.5rem + env(safe-area-inset-top));
     }
     header {

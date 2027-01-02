@@ -3,6 +3,7 @@ import { defineConfig, devices } from '@playwright/test'
 
 // Several copies of the tests can run at once, each with a port range of its own.
 const port = Number(process.env.OTM_TEST_PORT ?? 8190)
+const media = Number(process.env.OTM_TEST_MEDIA_PORT ?? port + 1000)
 const binary = resolve(process.env.OTM_BIN ?? '../target/debug/otm')
 
 export default defineConfig({
@@ -53,7 +54,7 @@ export default defineConfig({
     { command: `node tests/provider.mjs ${port + 1}`, url: `http://127.0.0.1:${port + 2}` },
     // Without --public-ip 127.0.0.1, since Firefox makes no media connection to that address.
     {
-      command: `"${binary}" --listen 127.0.0.1:${port} --media-port ${port + 1000} --data-dir test-results/data`,
+      command: `"${binary}" --listen 127.0.0.1:${port} --media-port ${media} --data-dir test-results/data`,
       env: {
         OTM_CONFIG: 'none.env',
         OTM_EMBED_ORIGINS: `http://localhost:${port + 3}`,
